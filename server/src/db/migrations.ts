@@ -314,6 +314,30 @@ CREATE INDEX IF NOT EXISTS idx_software_submissions_status
   ON software_submissions(status, created_at);
 `;
 
+/**
+ * 009：一个软件可属于多个类别。
+ * - category 保留为主类别（兼容存储目录约定与既有筛选），新增 categories 存 JSON 数组；
+ * - 存量数据用主类别初始化 categories，保证升级后多类别视图不丢历史归属。
+ */
+const MIGRATION_009 = `
+ALTER TABLE software_packages ADD COLUMN categories TEXT NOT NULL DEFAULT '[]';
+UPDATE software_packages SET categories = json_array(category) WHERE category <> '' AND category <> '未分类';
+ALTER TABLE software_submissions ADD COLUMN categories TEXT NOT NULL DEFAULT '[]';
+UPDATE software_submissions SET categories = json_array(category) WHERE category <> '';
+`;
+
+/**
+ * 010：管理员分角色。
+ * - owner：唯一超级管理员，可增删改其他管理账户；admin：普通管理员。
+ * - 兼容既有安装：升级后把现有账户默认设为 admin，再把用户名等于 ADMIN_USERNAME
+ *   （默认 admin）的账户提升为 owner，保证至少有一位 owner。
+ */
+const MIGRATION_010 = `
+ALTER TABLE admin_users ADD COLUMN role TEXT NOT NULL DEFAULT 'admin';
+UPDATE admin_users SET role = 'owner' WHERE id = (SELECT id FROM admin_users WHERE username = 'admin' ORDER BY id LIMIT 1);
+UPDATE admin_users SET role = 'owner' WHERE id = (SELECT MIN(id) FROM admin_users) AND NOT EXISTS (SELECT 1 FROM admin_users WHERE role = 'owner');
+`;
+
 const MIGRATIONS: string[] = [
   MIGRATION_001,
   MIGRATION_002,
@@ -323,6 +347,8 @@ const MIGRATIONS: string[] = [
   MIGRATION_006,
   MIGRATION_007,
   MIGRATION_008,
+  MIGRATION_009,
+  MIGRATION_010,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

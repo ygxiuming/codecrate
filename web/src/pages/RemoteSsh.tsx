@@ -24,6 +24,7 @@ import { api, qs } from '../api/client';
 import type { PublicConfig, RemoteVersion } from '../api/types';
 import { CodeBlock } from '../components/CodeBlock';
 import { DownloadButton } from '../components/DownloadButton';
+import { PageHero } from '../components/PageHero';
 import { Sha256 } from '../components/Sha256';
 import { copyText, formatBytes, formatNumber, shortSha } from '../lib/format';
 import { trackSearch } from '../lib/tracker';
@@ -129,17 +130,16 @@ export function RemoteSshPage() {
 
   return (
     <>
-      <div className="docs-hero">
-        <div className="container">
-          <h1>
-            <CloudServerOutlined style={{ color: '#0078d4', marginRight: 10 }} />
-            Remote-SSH Server
-          </h1>
-          <p>
-            按 VS Code 版本缓存的 vscode-server 离线包。客户端与服务端的 commit 必须一致。
-          </p>
-        </div>
-      </div>
+      <PageHero
+        icon={<CloudServerOutlined />}
+        title="Remote-SSH Server"
+        description="按 VS Code 版本缓存的 vscode-server 离线包。客户端与服务端的 commit 必须一致。"
+        extra={
+          <Tag color="geekblue" icon={<CloudServerOutlined />} style={{ borderRadius: 999 }}>
+            离线 server
+          </Tag>
+        }
+      />
 
       <div className="container section">
         <Alert

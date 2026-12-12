@@ -33,6 +33,7 @@ export function LogsPage() {
   const [auditData, setAuditData] = useState<{ items: AuditRow[]; total: number } | null>(null);
   const [auditLoading, setAuditLoading] = useState(true);
   const [auditPage, setAuditPage] = useState(1);
+  const [auditPageSize, setAuditPageSize] = useState(30);
   const [auditQuery, setAuditQuery] = useState('');
   const [auditInput, setAuditInput] = useState('');
   const [auditAction, setAuditAction] = useState<string | undefined>();
@@ -40,6 +41,7 @@ export function LogsPage() {
   const [downloads, setDownloads] = useState<{ items: AccessEventRow[]; total: number } | null>(null);
   const [downloadLoading, setDownloadLoading] = useState(true);
   const [downloadPage, setDownloadPage] = useState(1);
+  const [downloadPageSize, setDownloadPageSize] = useState(30);
   const [ip, setIp] = useState('');
   const [ipInput, setIpInput] = useState('');
 
@@ -47,23 +49,23 @@ export function LogsPage() {
     setAuditLoading(true);
     api
       .get<{ items: AuditRow[]; total: number }>(
-        `/api/admin/audit${qs({ q: auditQuery, action: auditAction, page: auditPage, pageSize: 30 })}`,
+        `/api/admin/audit${qs({ q: auditQuery, action: auditAction, page: auditPage, pageSize: auditPageSize })}`,
       )
       .then(setAuditData)
       .catch((error) => message.error((error as Error).message))
       .finally(() => setAuditLoading(false));
-  }, [auditQuery, auditAction, auditPage]);
+  }, [auditQuery, auditAction, auditPage, auditPageSize]);
 
   const loadDownloads = useCallback(() => {
     setDownloadLoading(true);
     api
       .get<{ items: AccessEventRow[]; total: number }>(
-        `/api/admin/access-events${qs({ type: 'download', ip, page: downloadPage, pageSize: 30 })}`,
+        `/api/admin/access-events${qs({ type: 'download', ip, page: downloadPage, pageSize: downloadPageSize })}`,
       )
       .then(setDownloads)
       .catch((error) => message.error((error as Error).message))
       .finally(() => setDownloadLoading(false));
-  }, [ip, downloadPage]);
+  }, [ip, downloadPage, downloadPageSize]);
 
   useEffect(() => {
     if (tab === 'audit') loadAudit();
@@ -136,7 +138,7 @@ export function LogsPage() {
                     loading={auditLoading}
                     dataSource={auditData?.items ?? []}
                     pagination={false}
-                    scroll={{ x: 1000 }}
+                    scroll={{ x: 1000, y: 520 }}
                     expandable={{
                       expandedRowRender: (row) => (
                         <pre
@@ -209,10 +211,12 @@ export function LogsPage() {
                   <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
                     <Pagination
                       current={auditPage}
-                      pageSize={30}
+                      pageSize={auditPageSize}
                       total={auditData?.total ?? 0}
                       showTotal={(total) => `共 ${total} 条`}
-                      onChange={(nextPage) => setAuditPage(nextPage)}
+            showSizeChanger
+            pageSizeOptions={[10, 20, 50, 100]}
+                      onChange={(nextPage, nextSize) => { setAuditPage(nextPage); setAuditPageSize(nextSize); }}
                     />
                   </div>
                 </div>
@@ -258,7 +262,7 @@ export function LogsPage() {
                     loading={downloadLoading}
                     dataSource={downloads?.items ?? []}
                     pagination={false}
-                    scroll={{ x: 1000 }}
+                    scroll={{ x: 1000, y: 520 }}
                     columns={[
                       {
                         title: '时间',
@@ -323,10 +327,12 @@ export function LogsPage() {
                   <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
                     <Pagination
                       current={downloadPage}
-                      pageSize={30}
+                      pageSize={downloadPageSize}
                       total={downloads?.total ?? 0}
                       showTotal={(total) => `共 ${total} 条`}
-                      onChange={(nextPage) => setDownloadPage(nextPage)}
+            showSizeChanger
+            pageSizeOptions={[10, 20, 50, 100]}
+                      onChange={(nextPage, nextSize) => { setDownloadPage(nextPage); setDownloadPageSize(nextSize); }}
                     />
                   </div>
                 </div>

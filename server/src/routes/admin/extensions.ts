@@ -9,6 +9,7 @@ import { intParam, normalizePageParams } from '../../http/validate';
 import { audit } from '../../services/audit';
 import { iconPublicUrl, saveIcon } from '../../services/icons';
 import { hasExtensionArtifact, upsertExtension } from '../../services/queue';
+import { getExtensionGroupById, listExtensionGroups } from '../../services/extensionGroups';
 import { parseVsix } from '../../services/vsix';
 import { getSetting } from '../../services/settings';
 import { deleteArtifact, listArtifacts } from '../../storage/artifacts';
@@ -62,6 +63,23 @@ async function moveFile(from: string, to: string): Promise<void> {
     await fs.promises.unlink(from);
   }
 }
+
+adminExtensionsRouter.get(
+  '/groups',
+  asyncHandler(async (req, res) => {
+    const { search } = normalizePageParams(req.query as Record<string, unknown>);
+    res.json({ items: listExtensionGroups({ search }) });
+  }),
+);
+
+adminExtensionsRouter.get(
+  '/group/:extensionId',
+  asyncHandler(async (req, res) => {
+    const group = getExtensionGroupById(String(req.params.extensionId));
+    if (!group) throw badRequest('插件不存在');
+    res.json({ group });
+  }),
+);
 
 adminExtensionsRouter.get(
   '/',

@@ -1,0 +1,35 @@
+# 源码部署运行镜像：只准备 Node 22 运行环境和依赖，不编译、不生成 dist。
+# 应用源码由 docker-compose 以 bind mount 挂进 /app，改源码即时生效。
+FROM node:22-bookworm-slim
+
+ENV NPM_CONFIG_UPDATE_NOTIFIER=false \
+    NPM_CONFIG_FUND=false
+
+# better-sqlite3 是原生模块：优先用 prebuild；内网拉不到 prebuild 时在此环境直接编译。
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      python3 \
+      make \
+      g++ \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# 只复制依赖清单，利用镜像层缓存；源码不进入镜像。
+COPY package.json package-lock.json ./
+COPY server/package.json server/package.json
+COPY web/package.json web/package.json
+
+RUN npm ci --no-audit --no-fund
+
+ENV NODE_ENV=development \
+    HOST=0.0.0.0 \
+    PORT=3000 \
+    PATH="/app/node_modules/.bin:${PATH}"
+
+EXPOSE 3000 5173
+
+# 后端 tsx 直接执行 src/index.ts；前端 Vite dev 直接服务 web 源码。
+# --host 0.0.0.0 让 Vite 在容器外可访问（compose 中显式传入）。
+CMD ["npm", "run", "dev"]

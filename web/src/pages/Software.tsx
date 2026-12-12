@@ -18,7 +18,6 @@ import {
 } from 'antd';
 import {
   DownloadOutlined,
-  FileOutlined,
   InboxOutlined,
   ReloadOutlined,
   SearchOutlined,
@@ -30,14 +29,14 @@ import { api, qs } from '../api/client';
 import type {
   PublicConfig,
   SoftwareCategory,
-  SoftwareDetail,
-  SoftwarePackage,
+  SoftwareGroup,
   SoftwareTag,
 } from '../api/types';
 import { CategoryTreeSelect } from '../components/CategoryTreeSelect';
 import { CommentSection } from '../components/CommentSection';
 import { DownloadButton } from '../components/DownloadButton';
 import { MarkdownView } from '../components/MarkdownView';
+import { PageHero } from '../components/PageHero';
 import { Sha256 } from '../components/Sha256';
 import { formatBytes, formatDate, formatNumber } from '../lib/format';
 import { trackSearch } from '../lib/tracker';
@@ -53,8 +52,13 @@ import {
   type CategoryNode,
 } from '../lib/softwareMeta';
 
-interface SoftwareListResponse {
-  items: SoftwarePackage[];
+/** 未知版本不加 v 前缀，直接显示「未知版本」。 */
+function versionLabel(version: string): string {
+  return !version || version === '未知版本' ? '未知版本' : `v${version}`;
+}
+
+interface GroupListResponse {
+  items: SoftwareGroup[];
   total: number;
   page: number;
   pageSize: number;
@@ -109,35 +113,38 @@ function SoftwareIcon({
 }
 
 function SoftwareCard({
-  item,
+  group,
   onOpen,
   onTagClick,
 }: {
-  item: SoftwarePackage;
+  group: SoftwareGroup;
   onOpen: () => void;
   onTagClick: (tag: string) => void;
 }): JSX.Element {
   return (
-    <button type="button" className="sw-card" onClick={onOpen}>
+    <button type="button" className="sw-card sw-card-group" onClick={onOpen}>
       <div className="sw-card-head">
-        <SoftwareIcon name={item.name} category={item.category} iconUrl={item.iconUrl} />
+        <SoftwareIcon name={group.name} category={group.category} iconUrl={group.iconUrl} />
         <span className="sw-card-title">
-          <strong>{item.name}</strong>
+          <strong>{group.name}</strong>
           <span className="muted">
-            {item.version ? `v${item.version}` : '版本未标注'}
-            {item.platform ? ` · ${item.platform}` : ''}
+            {group.versionCount} 个版本 · {group.packageCount} 个安装包
           </span>
         </span>
-        <Tooltip title={item.category}>
-          <span className={`sw-cat sw-cat-${categoryColor(item.category)}`}>
-            {categoryLastName(item.category)}
-          </span>
-        </Tooltip>
+        <span className="sw-cat-list">
+          {(group.categories?.length ? group.categories : [group.category]).map((value) => (
+            <Tooltip key={value} title={value}>
+              <span className={`sw-cat sw-cat-${categoryColor(value)}`}>
+                {categoryLastName(value)}
+              </span>
+            </Tooltip>
+          ))}
+        </span>
       </div>
 
-      {item.tags.length > 0 ? (
+      {group.tags.length > 0 ? (
         <div className="sw-tags">
-          {item.tags.slice(0, 3).map((tag) => (
+          {group.tags.slice(0, 3).map((tag) => (
             <span
               key={tag}
               className="sw-tag"
@@ -157,20 +164,27 @@ function SoftwareCard({
               {tag}
             </span>
           ))}
-          {item.tags.length > 3 ? <span className="muted sw-tag-more">+{item.tags.length - 3}</span> : null}
+          {group.tags.length > 3 ? <span className="muted sw-tag-more">+{group.tags.length - 3}</span> : null}
         </div>
       ) : null}
 
-      <div className="sw-file" title={item.filename}>
-        <FileOutlined style={{ marginRight: 6 }} />
-        {item.filename}
+      <div className="sw-card-versions">
+        {group.versions.slice(0, 3).map((version) => (
+          <span key={version.version} className="sw-version-chip mono">
+            {versionLabel(version.version)}
+            <i>{version.packages.length} 平台</i>
+          </span>
+        ))}
+        {group.versionCount > 3 ? (
+          <span className="muted sw-tag-more">+{group.versionCount - 3}</span>
+        ) : null}
       </div>
 
       <div className="sw-foot">
-        <span>{formatBytes(item.sizeBytes)}</span>
+        <span>{formatBytes(group.totalSize)}</span>
         <span className="sw-foot-downloads">
           <DownloadOutlined style={{ marginRight: 4 }} />
-          {formatNumber(item.downloadCount)}
+          {formatNumber(group.downloadCount)}
         </span>
       </div>
     </button>
@@ -192,11 +206,13 @@ export function SoftwarePage() {
   const pageSize = Math.min(50, Math.max(10, Number(params.get('size') ?? '12') || 12));
 
   const [keyword, setKeyword] = useState(q);
-  const [data, setData] = useState<SoftwareListResponse | null>(null);
+  const [data, setData] = useState<GroupListResponse | null>(null);
   const [categories, setCategories] = useState<SoftwareCategory[]>([]);
   const [hotTags, setHotTags] = useState<SoftwareTag[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selected, setSelected] = useState<SoftwareDetail | null>(null);
+  const [selectedName, setSelectedName] = useState<string | null>(null);
+  const [selectedGroup, setSelectedGroup] = useState<SoftwareGroup | null>(null);
+  const [activeVersion, setActiveVersion] = useState<string | null>(null);
   const [submissionsEnabled, setSubmissionsEnabled] = useState(false);
 
   const [submitOpen, setSubmitOpen] = useState(false);
@@ -229,7 +245,7 @@ export function SoftwarePage() {
   const load = useCallback(() => {
     setLoading(true);
     api
-      .get<SoftwareListResponse>(`/api/public/software${qs({ q, category, tag, sort, page, pageSize })}`)
+      .get<GroupListResponse>(`/api/public/software/groups${qs({ q, category, tag, sort, page, pageSize })}`)
       .then(setData)
       .catch(() => setData({ items: [], total: 0, page: 1, pageSize }))
       .finally(() => setLoading(false));
@@ -258,7 +274,7 @@ export function SoftwarePage() {
 
   // 多级分类导航：一级平铺；选中某级后，若其下还有子分类则追加展示下一级行
   const categoryRows = useMemo(() => {
-    const rows: Array<{ base: string; nodes: CategoryNode[] }> = [];
+    const rows: Array<{ base: string; nodes: ReturnType<typeof buildCategoryTree> }> = [];
     let current = categoryTree;
     let base = '';
     for (;;) {
@@ -280,24 +296,30 @@ export function SoftwarePage() {
   };
 
   const toggleTag = (value: string): void => {
-    setSelected(null);
+    setSelectedName(null);
     updateParams({ tag: tag === value ? undefined : value });
   };
 
-  const openDetail = (item: SoftwarePackage): void => {
-    setSelected({ ...item, descriptionMd: '', verifiedAt: null, createdAt: item.updatedAt });
+  const openGroup = (name: string): void => {
+    setSelectedName(name);
+    setSelectedGroup(null);
+    setActiveVersion(null);
     api
-      .get<SoftwareDetail>(`/api/public/software/${item.id}`)
-      .then(setSelected)
+      .get<SoftwareGroup>(`/api/public/software/group/${encodeURIComponent(name)}`)
+      .then((group) => {
+        setSelectedGroup(group);
+        setActiveVersion(group.versions[0]?.version ?? null);
+      })
       .catch(() => undefined);
   };
 
   const navigateCategory = (path: string): void => {
-    setSelected(null);
+    setSelectedName(null);
     updateParams({ category: path || undefined });
   };
 
-  const selectedCategorySegments = selected ? splitCategoryPath(selected.category) : [];
+  const selectedCategorySegments = selectedGroup ? selectedGroup.category.split('/').filter(Boolean) : [];
+  const currentVersion = selectedGroup?.versions.find((v) => v.version === activeVersion) ?? null;
 
   const tagOptions = useMemo(
     () => hotTags.map((item) => ({ value: item.tag, label: item.tag })),
@@ -334,15 +356,16 @@ export function SoftwarePage() {
 
   return (
     <>
-      <div className="docs-hero">
-        <div className="container">
-          <h1>
-            <InboxOutlined style={{ color: '#0078d4', marginRight: 10 }} />
-            软件安装包
-          </h1>
-          <p>管理员发布的常用软件安装包，按多级分类与标签归档；附说明文档与 SHA256 校验值，可直接下载。也欢迎投稿推荐好用的软件。</p>
-        </div>
-      </div>
+      <PageHero
+        icon={<InboxOutlined />}
+        title="软件安装包"
+        description="管理员发布的常用软件安装包，按软件名、版本与平台归档；附说明文档与 SHA256 校验值，可直接下载。也欢迎投稿推荐好用的软件。"
+        extra={
+          <Tag color="blue" icon={<InboxOutlined />} style={{ borderRadius: 999 }}>
+            按软件 · 版本 · 平台归档
+          </Tag>
+        }
+      />
 
       <div className="container section">
         <div className="toolbar">
@@ -372,7 +395,7 @@ export function SoftwarePage() {
             </Button>
           ) : null}
           <span style={{ marginLeft: 'auto', color: '#6b7f94', fontSize: 12.5 }}>
-            共 {formatNumber(data?.total ?? 0)} 个安装包
+            共 {formatNumber(data?.total ?? 0)} 个软件
           </span>
         </div>
 
@@ -441,11 +464,11 @@ export function SoftwarePage() {
         ) : data && data.items.length > 0 ? (
           <>
             <div className="sw-grid">
-              {data.items.map((item) => (
+              {data.items.map((group) => (
                 <SoftwareCard
-                  key={item.id}
-                  item={item}
-                  onOpen={() => openDetail(item)}
+                  key={group.name}
+                  group={group}
+                  onOpen={() => openGroup(group.name)}
                   onTagClick={toggleTag}
                 />
               ))}
@@ -457,7 +480,7 @@ export function SoftwarePage() {
                 total={data.total}
                 showSizeChanger
                 pageSizeOptions={[12, 24, 48]}
-                showTotal={(total) => `共 ${total} 个安装包`}
+                showTotal={(total) => `共 ${total} 个软件`}
                 onChange={(nextPage, nextSize) =>
                   updateParams({ page: String(nextPage), size: String(nextSize) }, false)
                 }
@@ -469,8 +492,8 @@ export function SoftwarePage() {
             <Empty
               description={
                 q || category || tag
-                  ? '没有符合当前筛选条件的软件包，试试更换关键词或分类'
-                  : '暂无软件包，请等待管理员发布'
+                  ? '没有符合当前筛选条件的软件，试试更换关键词或分类'
+                  : '暂无软件，请等待管理员发布'
               }
             />
             {q || category || tag ? (
@@ -486,22 +509,25 @@ export function SoftwarePage() {
       </div>
 
       <Drawer
-        open={Boolean(selected)}
-        onClose={() => setSelected(null)}
-        width={660}
+        open={Boolean(selectedName)}
+        onClose={() => {
+          setSelectedName(null);
+          setSelectedGroup(null);
+        }}
+        width={720}
         title={
-          selected ? (
+          selectedGroup ? (
             <div className="sw-drawer-title">
               <SoftwareIcon
-                name={selected.name}
-                category={selected.category}
-                iconUrl={selected.iconUrl}
+                name={selectedGroup.name}
+                category={selectedGroup.category}
+                iconUrl={selectedGroup.iconUrl}
                 large
               />
               <span>
                 <div className="sw-drawer-name">
-                  {selected.name}
-                  {selected.version ? <em>v{selected.version}</em> : null}
+                  {selectedGroup.name}
+                  {selectedGroup.latestVersion ? <em>{versionLabel(selectedGroup.latestVersion)}</em> : null}
                 </div>
                 <div className="sw-drawer-crumb">
                   {selectedCategorySegments.map((segment, index) => (
@@ -514,15 +540,17 @@ export function SoftwarePage() {
               </span>
             </div>
           ) : (
-            '软件包详情'
+            '软件详情'
           )
         }
       >
-        {selected ? (
+        {!selectedGroup ? (
+          <div className="sw-detail-loading"><Skeleton active paragraph={{ rows: 6 }} /></div>
+        ) : (
           <div className="stack">
-            {selected.tags.length > 0 ? (
+            {selectedGroup.tags.length > 0 ? (
               <div className="sw-tags">
-                {selected.tags.map((item) => (
+                {selectedGroup.tags.map((item) => (
                   <span
                     key={item}
                     className={`sw-tag${tag === item ? ' sw-tag-active' : ''}`}
@@ -541,55 +569,46 @@ export function SoftwarePage() {
 
             <div className="sw-meta-grid">
               <div className="sw-meta-item">
-                <span className="sw-meta-label">分类</span>
-                <span>
-                  <Tag color={categoryColor(selected.category)} style={{ borderRadius: 999 }}>
-                    {categoryLastName(selected.category)}
-                  </Tag>
+                <span className="sw-meta-label">类别</span>
+                <span className="sw-cat-list">
+                  {(selectedGroup.categories?.length
+                    ? selectedGroup.categories
+                    : [selectedGroup.category]
+                  ).map((value) => (
+                    <Tag key={value} color={categoryColor(value)} style={{ borderRadius: 999 }}>
+                      {categoryLastName(value)}
+                    </Tag>
+                  ))}
                 </span>
               </div>
               <div className="sw-meta-item">
-                <span className="sw-meta-label">平台</span>
-                <span>{selected.platform || '未标注'}</span>
+                <span className="sw-meta-label">版本数</span>
+                <span>{selectedGroup.versionCount}</span>
               </div>
               <div className="sw-meta-item">
-                <span className="sw-meta-label">文件大小</span>
-                <span>{formatBytes(selected.sizeBytes)}</span>
+                <span className="sw-meta-label">安装包</span>
+                <span>{selectedGroup.packageCount}</span>
+              </div>
+              <div className="sw-meta-item">
+                <span className="sw-meta-label">总大小</span>
+                <span>{formatBytes(selectedGroup.totalSize)}</span>
               </div>
               <div className="sw-meta-item">
                 <span className="sw-meta-label">下载次数</span>
-                <span>{formatNumber(selected.downloadCount)}</span>
-              </div>
-              <div className="sw-meta-item">
-                <span className="sw-meta-label">来源</span>
-                <span>{sourceLabel(selected.source)}</span>
+                <span>{formatNumber(selectedGroup.downloadCount)}</span>
               </div>
               <div className="sw-meta-item">
                 <span className="sw-meta-label">更新时间</span>
-                <span>{formatDate(selected.updatedAt)}</span>
-              </div>
-              <div className="sw-meta-item sw-meta-wide">
-                <span className="sw-meta-label">文件名</span>
-                <span className="sw-meta-file">{selected.filename}</span>
+                <span>{formatDate(selectedGroup.updatedAt)}</span>
               </div>
             </div>
-
-            <Sha256 value={selected.sha256} length={32} />
-
-            <DownloadButton
-              resourceType="software"
-              artifactId={selected.id}
-              filename={selected.filename}
-              label="下载安装包"
-              block
-            />
 
             <div>
               <div className="row-between" style={{ marginBottom: 10 }}>
                 <strong style={{ fontSize: 14 }}>软件说明</strong>
               </div>
-              {selected.descriptionMd ? (
-                <MarkdownView content={selected.descriptionMd} />
+              {selectedGroup.descriptionMd ? (
+                <MarkdownView content={selectedGroup.descriptionMd} />
               ) : (
                 <div className="muted" style={{ fontSize: 13 }}>
                   暂无说明。管理员可在后台上传或编辑 markdown 说明文档。
@@ -597,9 +616,70 @@ export function SoftwarePage() {
               )}
             </div>
 
-            <CommentSection targetType="software" targetId={selected.id} title="软件包反馈" />
+            <div>
+              <div className="row-between" style={{ marginBottom: 10 }}>
+                <strong style={{ fontSize: 14 }}>选择版本</strong>
+                <span className="muted" style={{ fontSize: 12 }}>
+                  共 {selectedGroup.versionCount} 个版本
+                </span>
+              </div>
+              <div className="sw-version-tabs">
+                {selectedGroup.versions.map((v) => (
+                  <button
+                    type="button"
+                    key={v.version}
+                    className={`sw-version-tab${v.version === activeVersion ? ' active' : ''}`}
+                    onClick={() => setActiveVersion(v.version)}
+                  >
+                    v{v.version || '未标注'}
+                    <i>{v.packages.length} 平台</i>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {currentVersion ? (
+              <div className="sw-version-packages">
+                <div className="row-between" style={{ marginBottom: 10 }}>
+                  <strong style={{ fontSize: 14 }}>
+                    版本 {currentVersion.version || '未标注'} · {currentVersion.packages.length} 个平台
+                  </strong>
+                  <span className="muted" style={{ fontSize: 12 }}>
+                    {formatBytes(currentVersion.totalSize)} · {formatNumber(currentVersion.downloadCount)} 次下载
+                  </span>
+                </div>
+                {currentVersion.packages.map((pkg) => (
+                  <div key={pkg.id} className="sw-pkg-row">
+                    <div className="sw-pkg-line">
+                      <span className="sw-variant-platform">{pkg.platform || '通用'}</span>
+                      <span className="sw-pkg-file" title={pkg.filename}>{pkg.filename}</span>
+                      <span className="sw-variant-size">{formatBytes(pkg.sizeBytes)}</span>
+                      <DownloadButton
+                        resourceType="software"
+                        artifactId={pkg.id}
+                        filename={pkg.filename}
+                        label="下载"
+                        size="small"
+                      />
+                    </div>
+                    <div className="sw-pkg-sha">
+                      <Sha256 value={pkg.sha256} length={40} />
+                      <span className="muted">
+                        {sourceLabel(pkg.source)} · {formatDate(pkg.updatedAt)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            <CommentSection
+              targetType="software"
+              targetId={selectedGroup.versions[0]?.packages[0]?.id ?? 0}
+              title="软件反馈"
+            />
           </div>
-        ) : null}
+        )}
       </Drawer>
 
       <Modal

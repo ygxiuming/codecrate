@@ -12,7 +12,7 @@ declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace Express {
     interface Request {
-      admin?: { id: number; username: string };
+      admin?: { id: number; username: string; role: 'owner' | 'admin' };
       visitorId?: string;
     }
   }
@@ -31,6 +31,15 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction): v
     return;
   }
   req.admin = admin;
+  next();
+}
+
+/** 仅 owner 可访问：账户管理等敏感操作。需放在 requireAdmin 之后。 */
+export function requireOwner(req: Request, res: Response, next: NextFunction): void {
+  if (req.admin?.role !== 'owner') {
+    next(forbidden('仅超级管理员可执行此操作'));
+    return;
+  }
   next();
 }
 

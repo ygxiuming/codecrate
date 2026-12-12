@@ -16,7 +16,7 @@ export function StatCard({
     <div className="stat-card">
       <div className="row-between">
         <span className="stat-label">{label}</span>
-        {icon ? <span style={{ color: '#8fb7dc', fontSize: 18 }}>{icon}</span> : null}
+        {icon ? <span className="stat-icon">{icon}</span> : null}
       </div>
       <div className="stat-value">{value}</div>
       {foot ? <div className="stat-foot">{foot}</div> : null}

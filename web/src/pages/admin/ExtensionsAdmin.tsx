@@ -6,18 +6,20 @@ import {
   Input,
   Pagination,
   Popconfirm,
+  Segmented,
   Space,
   Table,
   Tag,
+  Tooltip,
   Upload,
   message,
 } from 'antd';
 import { InboxOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { api, qs } from '../../api/client';
-import type { StorageArtifact } from '../../api/types';
+import type { ExtensionGroup, StorageArtifact } from '../../api/types';
 import { DownloadButton } from '../../components/DownloadButton';
 import { Sha256 } from '../../components/Sha256';
-import { formatBytes, formatDate, formatNumber } from '../../lib/format';
+import { formatBytes, formatDate, formatNumber, platformLabel } from '../../lib/format';
 
 interface UploadResult {
   artifactId: number;
@@ -44,24 +46,33 @@ interface UploadResult {
 }
 
 export function ExtensionsAdminPage() {
-  const [data, setData] = useState<{ items: StorageArtifact[]; total: number; page: number; pageSize: number } | null>(null);
+  const [groups, setGroups] = useState<ExtensionGroup[]>([]);
+  const [list, setList] = useState<{ items: StorageArtifact[]; total: number } | null>(null);
+  const [viewMode, setViewMode] = useState<'group' | 'list'>('group');
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [uploadResult, setUploadResult] = useState<UploadResult | null>(null);
   const [keyword, setKeyword] = useState('');
   const [q, setQ] = useState('');
-  const [page, setPage] = useState(1);
+  const [listPage, setListPage] = useState(1);
+  const [listPageSize, setListPageSize] = useState(20);
+  const [activeVersions, setActiveVersions] = useState<Record<string, string>>({});
 
   const load = useCallback(() => {
     setLoading(true);
-    api
-      .get<{ items: StorageArtifact[]; total: number; page: number; pageSize: number }>(
-        `/api/admin/extensions${qs({ page, pageSize: 20, q })}`,
-      )
-      .then(setData)
+    Promise.all([
+      api.get<{ items: ExtensionGroup[] }>(`/api/admin/extensions/groups${qs({ q: q || undefined })}`),
+      api.get<{ items: StorageArtifact[]; total: number; page: number; pageSize: number }>(
+        `/api/admin/extensions${qs({ page: listPage, pageSize: listPageSize, q: q || undefined })}`,
+      ),
+    ])
+      .then(([groupResult, listResult]) => {
+        setGroups(groupResult.items);
+        setList(listResult);
+      })
       .catch((error) => message.error((error as Error).message))
       .finally(() => setLoading(false));
-  }, [page, q]);
+  }, [q, listPage, listPageSize]);
 
   useEffect(() => {
     load();
@@ -84,7 +95,7 @@ export function ExtensionsAdminPage() {
   const remove = async (id: number): Promise<void> => {
     try {
       await api.del(`/api/admin/extensions/${id}`);
-      message.success('已删除插件');
+      message.success('已删除该平台安装包');
       load();
     } catch (error) {
       message.error((error as Error).message);
@@ -95,7 +106,7 @@ export function ExtensionsAdminPage() {
     <div className="stack">
       <div className="page-title">
         <h2>插件管理</h2>
-        <p>上传 .vsix 后系统自动解析元数据并入库；也可从市场一键缓存。上传大小上限可在设置中调整。</p>
+        <p>按插件名、版本与平台分层管理；上传 .vsix 后系统自动解析元数据并入库。</p>
       </div>
 
       <div className="panel">
@@ -145,16 +156,6 @@ export function ExtensionsAdminPage() {
                   </Tag>
                 ))}
               </Descriptions.Item>
-              <Descriptions.Item label="依赖" span={2}>
-                {uploadResult.metadata.dependencies.length > 0
-                  ? uploadResult.metadata.dependencies.join(', ')
-                  : '无'}
-              </Descriptions.Item>
-              <Descriptions.Item label="Extension Pack" span={2}>
-                {uploadResult.metadata.extensionPack.length > 0
-                  ? uploadResult.metadata.extensionPack.join(', ')
-                  : '无'}
-              </Descriptions.Item>
               <Descriptions.Item label="SHA256" span={2}>
                 <Sha256 value={uploadResult.sha256} compact={false} />
               </Descriptions.Item>
@@ -165,6 +166,14 @@ export function ExtensionsAdminPage() {
 
       <div className="panel">
         <div className="toolbar-inline" style={{ marginBottom: 14 }}>
+          <Segmented<'group' | 'list'>
+            value={viewMode}
+            options={[
+              { value: 'group', label: '按插件分组' },
+              { value: 'list', label: '文件列表' },
+            ]}
+            onChange={setViewMode}
+          />
           <Input
             allowClear
             style={{ width: 280 }}
@@ -172,128 +181,246 @@ export function ExtensionsAdminPage() {
             placeholder="搜索插件名、Publisher 或文件名"
             value={keyword}
             onChange={(event) => setKeyword(event.target.value)}
-            onPressEnter={() => {
-              setPage(1);
-              setQ(keyword.trim());
-            }}
+            onPressEnter={() => setQ(keyword.trim())}
           />
-          <Button
-            onClick={() => {
-              setPage(1);
-              setQ(keyword.trim());
-            }}
-          >
-            搜索
-          </Button>
+          <Button onClick={() => setQ(keyword.trim())}>搜索</Button>
           <Button icon={<ReloadOutlined />} onClick={load}>
             刷新
           </Button>
           <span style={{ marginLeft: 'auto' }} className="muted">
-            共 {formatNumber(data?.total ?? 0)} 条记录
+            {viewMode === 'group'
+              ? `共 ${formatNumber(groups.length)} 个插件`
+              : `共 ${formatNumber(list?.total ?? 0)} 个安装包`}
           </span>
         </div>
 
-        <Table<StorageArtifact>
-          rowKey="id"
-          size="middle"
-          loading={loading}
-          dataSource={data?.items ?? []}
-          pagination={false}
-          scroll={{ x: 1080 }}
-          columns={[
-            {
-              title: '插件',
-              key: 'name',
-              width: 260,
-              render: (_, row) => (
-                <div>
-                  <div style={{ fontWeight: 600 }}>{row.display_name || row.extension_id}</div>
-                  <div className="muted mono" style={{ fontSize: 11.5 }}>
-                    {row.extension_id}
-                  </div>
-                </div>
-              ),
-            },
-            { title: '版本', dataIndex: 'version', width: 140, render: (value: string) => <span className="mono">{value}</span> },
-            {
-              title: '平台',
-              dataIndex: 'target_platform',
-              width: 120,
-              render: (value: string) => (
-                <Tag style={{ borderRadius: 999 }}>{value || '通用'}</Tag>
-              ),
-            },
-            {
-              title: '大小',
-              dataIndex: 'size_bytes',
-              width: 100,
-              render: (value: number) => formatBytes(value),
-            },
-            {
-              title: 'SHA256',
-              dataIndex: 'sha256',
-              width: 210,
-              render: (value: string) => <Sha256 value={value} />,
-            },
-            {
-              title: '下载量',
-              dataIndex: 'download_count',
-              width: 90,
-              render: (value: number) => formatNumber(value),
-            },
-            {
-              title: '上传时间',
-              dataIndex: 'created_at',
-              width: 150,
-              render: (value: string) => (
-                <span className="muted" style={{ fontSize: 12 }}>
-                  {formatDate(value)}
-                </span>
-              ),
-            },
-            {
-              title: '操作',
-              key: 'actions',
-              width: 160,
-              fixed: 'right',
-              render: (_, row) => (
-                <Space>
-                  <DownloadButton
-                    resourceType="extension"
-                    artifactId={row.id}
-                    filename={row.filename}
-                    label="下载"
-                    size="small"
-                    buttonType="link"
-                  />
-                  <Popconfirm
-                    title="删除该插件版本？"
-                    description="会同时删除文件、图标与分类关联，且不可恢复。"
-                    okText="删除"
-                    cancelText="取消"
-                    okButtonProps={{ danger: true }}
-                    onConfirm={() => void remove(row.id)}
-                  >
-                    <Button size="small" danger type="link">
-                      删除
-                    </Button>
-                  </Popconfirm>
-                </Space>
-              ),
-            },
-          ]}
-          locale={{ emptyText: '还没有缓存插件' }}
-        />
+        {viewMode === 'group' ? (
+          <div className="sw-groups">
+            {loading ? (
+              <div className="panel"><Table loading dataSource={[]} columns={[]} pagination={false} /></div>
+            ) : groups.length > 0 ? (
+              groups.map((group) => {
+                const activeVersion =
+                  activeVersions[group.id] ?? group.versions[0]?.version ?? '';
+                const versionRow =
+                  group.versions.find((item) => item.version === activeVersion) ?? group.versions[0];
+                return (
+                  <div key={group.id} className="sw-group-card panel">
+                    <div className="sw-group-head">
+                      <div className="sw-group-title">
+                        {group.iconUrl ? (
+                          <img className="sw-admin-icon" src={group.iconUrl} alt="" loading="lazy" />
+                        ) : (
+                          <span className="sw-admin-icon sw-admin-icon-fallback">
+                            {group.displayName.slice(0, 1).toUpperCase()}
+                          </span>
+                        )}
+                        <span>
+                          <strong>{group.displayName}</strong>
+                          <span className="muted" style={{ fontSize: 12, marginLeft: 8 }}>
+                            {group.id}
+                          </span>
+                          <span className="muted" style={{ fontSize: 12, marginLeft: 8 }}>
+                            {group.versionCount} 个版本 · {group.packageCount} 个平台包 ·{' '}
+                            {formatBytes(group.totalSize)}
+                          </span>
+                        </span>
+                      </div>
+                      <div className="sw-group-actions">
+                        {group.categories.slice(0, 3).map((category) => (
+                          <Tag key={category} style={{ borderRadius: 999 }}>
+                            {category}
+                          </Tag>
+                        ))}
+                      </div>
+                    </div>
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
-          <Pagination
-            current={data?.page ?? 1}
-            pageSize={data?.pageSize ?? 20}
-            total={data?.total ?? 0}
-            showTotal={(total) => `共 ${total} 条`}
-            onChange={(nextPage) => setPage(nextPage)}
-          />
-        </div>
+                    <div className="sw-group-versions">
+                      <div className="sw-version-tabs">
+                        {group.versions.map((item) => (
+                          <button
+                            type="button"
+                            key={item.version}
+                            className={`sw-version-tab${item.version === activeVersion ? ' active' : ''}`}
+                            onClick={() =>
+                              setActiveVersions((prev) => ({ ...prev, [group.id]: item.version }))
+                            }
+                          >
+                            v{item.version}
+                            <i>{item.packages.length} 平台</i>
+                          </button>
+                        ))}
+                      </div>
+                      {versionRow ? (
+                        <Table
+                          rowKey="id"
+                          size="small"
+                          dataSource={versionRow.packages}
+                          pagination={false}
+                          columns={[
+                            {
+                              title: '平台',
+                              dataIndex: 'platform',
+                              width: 130,
+                              render: (value: string) => (
+                                <span className={`platform-tag${value === 'universal' ? ' platform-universal' : ''}`}>
+                                  {platformLabel(value)}
+                                </span>
+                              ),
+                            },
+                            {
+                              title: '文件名',
+                              dataIndex: 'filename',
+                              ellipsis: true,
+                              render: (value: string) => (
+                                <Tooltip title={value}>
+                                  <span className="mono" style={{ fontSize: 12 }}>{value}</span>
+                                </Tooltip>
+                              ),
+                            },
+                            {
+                              title: '大小',
+                              dataIndex: 'sizeBytes',
+                              width: 90,
+                              render: (value: number) => formatBytes(value),
+                            },
+                            {
+                              title: '下载量',
+                              dataIndex: 'downloadCount',
+                              width: 80,
+                              render: (value: number) => formatNumber(value),
+                            },
+                            {
+                              title: '引擎',
+                              dataIndex: 'engineRange',
+                              width: 100,
+                              render: (value: string | null) => value || <span className="muted">—</span>,
+                            },
+                            {
+                              title: '操作',
+                              key: 'actions',
+                              width: 150,
+                              render: (_, pkg) => (
+                                <Space>
+                                  <DownloadButton
+                                    resourceType="extension"
+                                    artifactId={pkg.id}
+                                    filename={pkg.filename}
+                                    label="下载"
+                                    size="small"
+                                    buttonType="link"
+                                  />
+                                  <Popconfirm
+                                    title="删除该平台安装包？"
+                                    description="会同时删除文件与分类关联，且不可恢复。"
+                                    okText="删除"
+                                    cancelText="取消"
+                                    okButtonProps={{ danger: true }}
+                                    onConfirm={() => void remove(pkg.id)}
+                                  >
+                                    <Button size="small" danger type="link">
+                                      删除
+                                    </Button>
+                                  </Popconfirm>
+                                </Space>
+                              ),
+                            },
+                          ]}
+                        />
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })
+            ) : (
+              <div className="panel empty-wrap">还没有缓存插件</div>
+            )}
+          </div>
+        ) : (
+          <>
+            <Table<StorageArtifact>
+              rowKey="id"
+              size="middle"
+              loading={loading}
+              dataSource={list?.items ?? []}
+              pagination={false}
+              scroll={{ x: 1080, y: 520 }}
+              columns={[
+                {
+                  title: '插件',
+                  key: 'name',
+                  width: 240,
+                  render: (_, row) => (
+                    <div>
+                      <div style={{ fontWeight: 600 }}>{row.display_name || row.extension_id}</div>
+                      <div className="muted mono" style={{ fontSize: 11.5 }}>{row.extension_id}</div>
+                    </div>
+                  ),
+                },
+                {
+                  title: '版本',
+                  dataIndex: 'version',
+                  width: 140,
+                  render: (value: string) => <span className="mono">{value}</span>,
+                },
+                {
+                  title: '平台',
+                  dataIndex: 'target_platform',
+                  width: 120,
+                  render: (value: string) => (
+                    <Tag style={{ borderRadius: 999 }}>{platformLabel(value)}</Tag>
+                  ),
+                },
+                {
+                  title: '大小',
+                  dataIndex: 'size_bytes',
+                  width: 100,
+                  render: (value: number) => formatBytes(value),
+                },
+                {
+                  title: '操作',
+                  key: 'actions',
+                  width: 150,
+                  fixed: 'right',
+                  render: (_, row) => (
+                    <Space>
+                      <DownloadButton
+                        resourceType="extension"
+                        artifactId={row.id}
+                        filename={row.filename}
+                        label="下载"
+                        size="small"
+                        buttonType="link"
+                      />
+                      <Popconfirm
+                        title="删除该平台安装包？"
+                        onConfirm={() => void remove(row.id)}
+                        okButtonProps={{ danger: true }}
+                      >
+                        <Button size="small" danger type="link">删除</Button>
+                      </Popconfirm>
+                    </Space>
+                  ),
+                },
+              ]}
+              locale={{ emptyText: '还没有缓存插件' }}
+            />
+            <div className="list-footer list-footer-right">
+              <Pagination
+                current={listPage}
+                pageSize={listPageSize}
+                total={list?.total ?? 0}
+                showSizeChanger
+                pageSizeOptions={[10, 20, 50, 100]}
+                showTotal={(total) => `共 ${formatNumber(total)} 个安装包`}
+                onChange={(nextPage, nextSize) => {
+                  setListPage(nextPage);
+                  setListPageSize(nextSize);
+                }}
+              />
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

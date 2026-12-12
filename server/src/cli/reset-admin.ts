@@ -32,9 +32,11 @@ async function main(): Promise<void> {
     );
     db.prepare('DELETE FROM sessions WHERE admin_id = ?').run(existing[0].id);
   } else {
+    const owner = db.prepare("SELECT 1 FROM admin_users WHERE role = 'owner' LIMIT 1").get();
+    const role = owner ? 'admin' : 'owner';
     db.prepare(
-      'INSERT INTO admin_users (username, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?)',
-    ).run(username, hash, nowIso(), nowIso());
+      'INSERT INTO admin_users (username, password_hash, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+    ).run(username, hash, role, nowIso(), nowIso());
   }
 
   console.log(`管理员 ${username} 的密码已重置，所有旧会话已失效。`);

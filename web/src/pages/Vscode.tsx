@@ -11,6 +11,7 @@ import {
 import { api, qs } from '../api/client';
 import type { PlatformInfo, VscodeListResponse } from '../api/types';
 import { DownloadButton } from '../components/DownloadButton';
+import { PageHero } from '../components/PageHero';
 import { Sha256 } from '../components/Sha256';
 import { downloadText, formatBytes, formatDate, formatNumber, shortSha } from '../lib/format';
 import { trackClick, trackSearch } from '../lib/tracker';
@@ -69,22 +70,16 @@ export function VscodePage() {
 
   return (
     <>
-      <div className="docs-hero">
-        <div className="container">
-          <div className="row-between">
-            <div>
-              <h1>
-                <CodeOutlined style={{ color: '#0078d4', marginRight: 10 }} />
-                VS Code 安装包
-              </h1>
-              <p>仅展示已缓存到内网的版本。下载后可使用附带的 SHA256 校验文件核验完整性。</p>
-            </div>
-            <Tag color="green" icon={<CheckCircleOutlined />} style={{ borderRadius: 999 }}>
-              离线可用
-            </Tag>
-          </div>
-        </div>
-      </div>
+      <PageHero
+        icon={<CodeOutlined />}
+        title="VS Code 安装包"
+        description="仅展示已缓存到内网的版本。下载后可使用附带的 SHA256 校验文件核验完整性。"
+        extra={
+          <Tag color="green" icon={<CheckCircleOutlined />} style={{ borderRadius: 999 }}>
+            离线可用
+          </Tag>
+        }
+      />
 
       <div className="container section">
         <div className="toolbar">

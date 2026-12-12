@@ -37,7 +37,8 @@ function normalizeNewPath(raw: string): string {
 /**
  * 多级分类选择器：
  * - 以「/」路径为值（如「开发工具/IDE」），树形展示现有分类；
- * - 弹出层底部可内联输入新路径，允许创建尚未存在的分类。
+ * - 弹出层底部可内联输入新路径，允许创建尚未存在的分类；
+ * - multiple=true 时一个软件可归属多个类别，新建项追加到已选列表。
  */
 export function CategoryTreeSelect({
   value,
@@ -46,16 +47,18 @@ export function CategoryTreeSelect({
   allowClear = true,
   allowCreate = true,
   showCount = false,
+  multiple = false,
   placeholder = '选择分类，可在底部新建',
   style,
   size,
 }: {
-  value?: string;
-  onChange?: (value: string) => void;
+  value?: string | string[];
+  onChange?: (value: string | string[]) => void;
   categories: Array<{ category: string; count: number }>;
   allowClear?: boolean;
   allowCreate?: boolean;
   showCount?: boolean;
+  multiple?: boolean;
   placeholder?: string;
   style?: React.CSSProperties;
   size?: 'small' | 'middle' | 'large';
@@ -66,22 +69,39 @@ export function CategoryTreeSelect({
     [categories, showCount],
   );
 
+  const current: string[] = Array.isArray(value) ? value : value ? [value] : [];
+
   const applyNewPath = (): void => {
     const normalized = normalizeNewPath(newPath);
     if (!normalized) return;
-    onChange?.(normalized);
+    if (multiple) {
+      if (!current.includes(normalized)) onChange?.([...current, normalized]);
+    } else {
+      onChange?.(normalized);
+    }
     setNewPath('');
+  };
+
+  const handleChange = (next: string | string[] | undefined): void => {
+    if (multiple) {
+      onChange?.(Array.isArray(next) ? next : next ? [next] : []);
+    } else {
+      onChange?.(typeof next === 'string' ? next : '');
+    }
   };
 
   return (
     <TreeSelect
-      value={value || undefined}
-      onChange={(next) => onChange?.(typeof next === 'string' ? next : '')}
+      value={multiple ? current : current[0] || undefined}
+      onChange={handleChange}
       treeData={treeData}
       treeDefaultExpandAll
       showSearch
       treeNodeFilterProp="title"
       allowClear={allowClear}
+      multiple={multiple}
+      treeCheckable={multiple}
+      maxTagCount={multiple ? 'responsive' : undefined}
       placeholder={placeholder}
       style={{ width: '100%', ...style }}
       size={size}

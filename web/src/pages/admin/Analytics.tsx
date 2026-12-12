@@ -64,6 +64,7 @@ export function AnalyticsPage() {
   const [ip, setIp] = useState('');
   const [range, setRange] = useState<[Dayjs, Dayjs] | null>(null);
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [eventsLoading, setEventsLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
 
@@ -92,7 +93,7 @@ export function AnalyticsPage() {
           from: range ? range[0].startOf('day').toISOString() : undefined,
           to: range ? range[1].endOf('day').toISOString() : undefined,
           page,
-          pageSize: 20,
+          pageSize,
         })}`,
       )
       .then((result) => {
@@ -101,7 +102,7 @@ export function AnalyticsPage() {
       })
       .catch((error) => message.error((error as Error).message))
       .finally(() => setEventsLoading(false));
-  }, [eventType, resourceType, ip, range, page]);
+  }, [eventType, resourceType, ip, range, page, pageSize]);
 
   useEffect(() => {
     loadSummary();
@@ -357,7 +358,7 @@ export function AnalyticsPage() {
           loading={eventsLoading}
           dataSource={events}
           pagination={false}
-          scroll={{ x: 1050 }}
+          scroll={{ x: 1050, y: 520 }}
           columns={[
             {
               title: '时间',
@@ -444,10 +445,12 @@ export function AnalyticsPage() {
         <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
           <Pagination
             current={page}
-            pageSize={20}
+            pageSize={pageSize}
             total={eventsTotal}
             showTotal={(total) => `共 ${total} 条事件`}
-            onChange={(nextPage) => setPage(nextPage)}
+            showSizeChanger
+            pageSizeOptions={[10, 20, 50, 100]}
+            onChange={(nextPage, nextSize) => { setPage(nextPage); setPageSize(nextSize); }}
           />
         </div>
       </div>

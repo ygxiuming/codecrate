@@ -294,7 +294,7 @@ export function TasksPage() {
             showSizeChanger: false,
             onChange: (nextPage) => setPage(nextPage),
           }}
-          scroll={{ x: 1100 }}
+          scroll={{ x: 1100, y: 520 }}
           rowSelection={{
             selectedRowKeys: selectedKeys,
             onChange: (keys) => setSelectedKeys(keys),

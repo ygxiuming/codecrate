@@ -11,6 +11,7 @@ import { PublicZonePage } from './pages/PublicZone';
 import { RemoteSshPage } from './pages/RemoteSsh';
 import { SoftwarePage } from './pages/Software';
 import { VscodePage } from './pages/Vscode';
+import { AccountsPage } from './pages/admin/Accounts';
 import { AdminLoginPage } from './pages/admin/Login';
 import { AnnouncementsPage } from './pages/admin/Announcements';
 import { CommentsAdminPage } from './pages/admin/CommentsAdmin';
@@ -57,6 +58,7 @@ export default function App() {
         <Route path="analytics" element={<AnalyticsPage />} />
         <Route path="logs" element={<LogsPage />} />
         <Route path="settings" element={<SettingsPage />} />
+        <Route path="accounts" element={<AccountsPage />} />
       </Route>
 
       <Route

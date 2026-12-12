@@ -15,6 +15,7 @@ import { useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import type { PublicConfig } from '../api/types';
 import { CodeBlock } from '../components/CodeBlock';
+import { PageHero } from '../components/PageHero';
 import { trackClick } from '../lib/tracker';
 
 const DOCS = import.meta.glob('../content/docs/*.md', {
@@ -88,27 +89,21 @@ export function DocsPage() {
 
   return (
     <>
-      <div className="docs-hero">
-        <div className="container">
-          <div className="row-between">
-            <div>
-              <h1>
-                <BookOutlined style={{ color: '#0078d4', marginRight: 10 }} />
-                使用说明
-              </h1>
-              <p>面向普通用户的安装与使用指南，以及管理员的后台操作手册。</p>
-            </div>
-            <div className="chip-row">
-              <Tag color="blue" style={{ borderRadius: 999 }}>
-                内网离线
-              </Tag>
-              <Tag color="green" style={{ borderRadius: 999 }}>
-                含 Remote-SSH 配置
-              </Tag>
-            </div>
+      <PageHero
+        icon={<BookOutlined />}
+        title="使用说明"
+        description="面向普通用户的安装与使用指南，以及管理员的后台操作手册。"
+        extra={
+          <div className="chip-row">
+            <Tag color="blue" style={{ borderRadius: 999 }}>
+              内网离线
+            </Tag>
+            <Tag color="green" style={{ borderRadius: 999 }}>
+              含 Remote-SSH 配置
+            </Tag>
           </div>
-        </div>
-      </div>
+        }
+      />
 
       <div className="container">
         <div className="docs-panel">

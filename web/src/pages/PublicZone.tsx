@@ -1,14 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
-  Alert,
   Button,
-  Card,
   Descriptions,
   Form,
   Input,
   InputNumber,
   Modal,
-  Result,
   Table,
   Tabs,
   Tag,
@@ -17,15 +14,20 @@ import {
   message,
 } from 'antd';
 import {
+  CheckCircleOutlined,
   CloudUploadOutlined,
-  CopyOutlined,
+  DownloadOutlined,
   FileOutlined,
+  LockOutlined,
   QrcodeOutlined,
   ReloadOutlined,
+  SafetyCertificateOutlined,
+  SendOutlined,
 } from '@ant-design/icons';
 import { api } from '../api/client';
 import type { PublicFile, PublicFileListResponse, ShareCreateResult } from '../api/types';
 import { DownloadButton } from '../components/DownloadButton';
+import { PageHero } from '../components/PageHero';
 import { copyText, formatBytes, formatDate, formatNumber, isPermanentExpiry } from '../lib/format';
 import { showUploadDuplicateModal } from '../lib/uploadErrors';
 
@@ -40,6 +42,47 @@ function timeLeft(expiresAt: string): string {
   if (hours < 24) return `${hours} 小时 ${minutes % 60} 分`;
   const days = Math.floor(hours / 24);
   return `${days} 天 ${hours % 24} 小时`;
+}
+
+/** 上传卡片头部：公共区与私人传递共用，统一视觉语言。 */
+function ZoneUploadHead({
+  icon,
+  tone,
+  title,
+  subtitle,
+}: {
+  icon: ReactNode;
+  tone?: 'private';
+  title: string;
+  subtitle: string;
+}): JSX.Element {
+  return (
+    <div className="zone-upload-head">
+      <span className={`zone-upload-icon${tone === 'private' ? ' zone-upload-icon-private' : ''}`}>
+        {icon}
+      </span>
+      <div className="zone-upload-heading">
+        <h3>{title}</h3>
+        <p>{subtitle}</p>
+      </div>
+    </div>
+  );
+}
+
+/** 已选文件条：公共区与私人传递共用。 */
+function PickedFile({ file }: { file: File }): JSX.Element {
+  return (
+    <div className="zone-file-picked">
+      <FileOutlined className="zone-picked-icon" />
+      <div className="zone-picked-name" title={file.name}>
+        {file.name}
+      </div>
+      <span className="zone-picked-size">{formatBytes(file.size)}</span>
+      <Tag color="processing" style={{ margin: 0 }}>
+        待上传
+      </Tag>
+    </div>
+  );
 }
 
 function PublicZoneTab() {
@@ -111,10 +154,16 @@ function PublicZoneTab() {
   };
 
   return (
-    <div className="stack" style={{ gap: 16 }}>
-      <Card size="small">
-        <div className="stack" style={{ gap: 10 }}>
+    <div className="stack" style={{ gap: 18 }}>
+      <div className="zone-upload-card">
+        <ZoneUploadHead
+          icon={<CloudUploadOutlined />}
+          title="上传到公共区"
+          subtitle="文件对所有人生效，到期自动删除 · 内容重复会被拒绝"
+        />
+        <div className="zone-upload-body">
           <Upload.Dragger
+            className="zone-dragger"
             showUploadList={false}
             disabled={uploading}
             maxCount={1}
@@ -125,34 +174,29 @@ function PublicZoneTab() {
             onRemove={() => setPendingFile(null)}
           >
             <p className="ant-upload-drag-icon">
-              <CloudUploadOutlined style={{ color: '#0078d4' }} />
+              <CloudUploadOutlined />
             </p>
-            <p className="ant-upload-text">点击或拖拽文件到此处上传到公共区</p>
+            <p className="ant-upload-text">点击或拖拽文件到此处</p>
             <p className="ant-upload-hint">
               {limits
-                ? `单文件 ≤ ${formatBytes(limits.maxFileBytes)} · 上传后 ${limits.retentionDays} 天自动删除 · 所有人可见 · 内容重复会被拒绝`
-                : '上传后所有人可见，到期自动删除 · 内容重复会被拒绝'}
+                ? `单文件 ≤ ${formatBytes(limits.maxFileBytes)} · 上传后 ${limits.retentionDays} 天自动删除`
+                : '上传后所有人可见，到期自动删除'}
             </p>
           </Upload.Dragger>
-          {pendingFile ? (
-            <Alert
-              type="info"
-              showIcon
-              message={`已选择：${pendingFile.name}（${formatBytes(pendingFile.size)}）`}
-              description="确认无误后点击「确认上传」；文件将公开给所有人，到期自动删除。"
-            />
-          ) : null}
+          {pendingFile ? <PickedFile file={pendingFile} /> : null}
           <Input
+            className="zone-note-input"
+            prefix={<FileOutlined style={{ color: '#7c93a9' }} />}
             placeholder="备注（选填，例如：给测试组的驱动包）"
             value={note}
             onChange={(event) => setNote(event.target.value)}
             maxLength={300}
           />
-          <div className="row-between">
-            <span className="muted" style={{ fontSize: 12 }}>
+          <div className="zone-actions">
+            <span className="muted zone-actions-tip">
               {uploading ? '正在上传，大文件请耐心等待…' : '选择文件 → 填写备注 → 确认上传'}
             </span>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div className="zone-actions-buttons">
               {pendingFile ? (
                 <Button onClick={() => setPendingFile(null)} disabled={uploading}>
                   重新选择
@@ -170,12 +214,12 @@ function PublicZoneTab() {
             </div>
           </div>
         </div>
-      </Card>
+      </div>
 
-      <div className="panel" style={{ padding: 0 }}>
-        <div className="row-between" style={{ padding: '14px 16px 0', gap: 10, flexWrap: 'wrap' }}>
-          <strong style={{ fontSize: 14 }}>公共文件（{formatNumber(data?.total ?? 0)}）</strong>
-          <div style={{ display: 'flex', gap: 8, marginLeft: 'auto' }}>
+      <div className="panel" style={{ padding: 0, overflow: 'hidden' }}>
+        <div className="zone-list-head">
+          <strong>公共文件（{formatNumber(data?.total ?? 0)}）</strong>
+          <div className="zone-list-tools">
             <Input.Search
               allowClear
               size="small"
@@ -196,7 +240,6 @@ function PublicZoneTab() {
         <Table<PublicFile>
           rowKey="id"
           size="middle"
-          style={{ marginTop: 8 }}
           loading={loading}
           dataSource={data?.items ?? []}
           pagination={{
@@ -259,7 +302,10 @@ function PublicZoneTab() {
                 const permanent = isPermanentExpiry(row.expiresAt);
                 return (
                   <div>
-                    <Tag color={permanent ? 'blue' : new Date(row.expiresAt).getTime() - Date.now() < 86_400_000 ? 'gold' : 'green'} style={{ borderRadius: 999 }}>
+                    <Tag
+                      color={permanent ? 'blue' : new Date(row.expiresAt).getTime() - Date.now() < 86_400_000 ? 'gold' : 'green'}
+                      style={{ borderRadius: 999 }}
+                    >
                       <span className="zone-countdown">
                         {permanent ? '∞ 永久有效' : `⏳ ${timeLeft(row.expiresAt)}`}
                       </span>
@@ -292,6 +338,14 @@ function PublicZoneTab() {
     </div>
   );
 }
+
+/** 私人传递使用步骤，与上传卡片视觉呼应。 */
+const SHARE_STEPS = [
+  { icon: <CloudUploadOutlined />, title: '选择文件', desc: '文件不会进入公共列表' },
+  { icon: <QrcodeOutlined />, title: '生成取件码', desc: '取件码仅展示一次' },
+  { icon: <SendOutlined />, title: '告知对方', desc: '把取件码发给领取人' },
+  { icon: <DownloadOutlined />, title: '对方领取', desc: '取件页输入即可下载' },
+];
 
 function ShareTab() {
   const [form] = Form.useForm();
@@ -333,84 +387,123 @@ function ShareTab() {
 
   if (!shareEnabled) {
     return (
-      <Result
-        status="404"
-        title="私人传递未开启"
-        subTitle="管理员已关闭私人文件传递功能。"
-      />
+      <div className="zone-disabled panel">
+        <span className="zone-disabled-icon">
+          <LockOutlined />
+        </span>
+        <h3>私人传递未开启</h3>
+        <p>管理员已关闭私人文件传递功能，如需分享文件请使用公共区。</p>
+      </div>
     );
   }
 
   return (
-    <div className="stack" style={{ gap: 16, maxWidth: 640 }}>
-      <Card size="small">
-        <Form form={form} layout="vertical">
-          <Form.Item label="备注（选填）" name="note">
-            <Input placeholder="例如：会议纪要，给王工" maxLength={300} />
-          </Form.Item>
-          <Form.Item
-            label="自定义取件码（选填，4-16 位字母/数字）"
-            name="pickup_code"
-            rules={[
-              {
-                pattern: /^[A-Za-z0-9]{4,16}$/,
-                message: '取件码需为 4-16 位字母或数字',
-              },
-            ]}
-          >
-            <Input
-              placeholder="留空则自动生成 8 位取件码"
-              maxLength={16}
-              style={{ fontFamily: 'monospace', letterSpacing: 1 }}
-            />
-          </Form.Item>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-            <Form.Item label="有效期（小时）" name="expires_hours" initialValue={72}>
-              <InputNumber min={1} max={8760} style={{ width: '100%' }} />
-            </Form.Item>
-            <Form.Item label="限下载次数（选填）" name="max_downloads">
-              <InputNumber min={1} max={10000} style={{ width: '100%' }} placeholder="不限" />
-            </Form.Item>
-          </div>
-        </Form>
-        <Upload.Dragger
-          showUploadList={false}
-          disabled={uploading}
-          maxCount={1}
-          beforeUpload={(file) => {
-            setPendingFile(file);
-            return Upload.LIST_IGNORE;
-          }}
-          onRemove={() => setPendingFile(null)}
-        >
-          <p className="ant-upload-drag-icon">
-            <QrcodeOutlined style={{ color: '#0078d4' }} />
-          </p>
-          <p className="ant-upload-text">选择文件并生成取件码</p>
-          <p className="ant-upload-hint">文件不会出现在公共列表中，仅凭取件码领取，到期自动删除</p>
-        </Upload.Dragger>
-        {pendingFile ? (
-          <Alert
-            type="info"
-            showIcon
-            style={{ marginTop: 10 }}
-            message={`已选择：${pendingFile.name}（${formatBytes(pendingFile.size)}）`}
-            description="确认无误后点击「生成取件码」；文件对外不可见，仅凭取件码领取。"
+    <div className="stack" style={{ gap: 18 }}>
+      <Form form={form} layout="vertical">
+        <div className="zone-upload-card">
+          <ZoneUploadHead
+            icon={<QrcodeOutlined />}
+            tone="private"
+            title="创建私人传递"
+            subtitle="文件不进入公共列表，仅凭取件码领取，到期自动删除"
           />
-        ) : null}
-        <Button
-          type="primary"
-          block
-          icon={<QrcodeOutlined />}
-          loading={uploading}
-          disabled={!pendingFile}
-          style={{ marginTop: 10 }}
-          onClick={() => void submit()}
-        >
-          生成取件码
-        </Button>
-        {uploading ? <Alert type="info" showIcon style={{ marginTop: 10 }} message="正在上传…" /> : null}
-      </Card>
+          <div className="zone-upload-body">
+            <div className="zone-share-grid">
+              <div className="zone-share-file">
+                <div className="zone-field-label">选择文件</div>
+                <Upload.Dragger
+                  className="zone-dragger zone-dragger-private"
+                  showUploadList={false}
+                  disabled={uploading}
+                  maxCount={1}
+                  beforeUpload={(file) => {
+                    setPendingFile(file);
+                    return Upload.LIST_IGNORE;
+                  }}
+                  onRemove={() => setPendingFile(null)}
+                >
+                  <p className="ant-upload-drag-icon">
+                    <QrcodeOutlined />
+                  </p>
+                  <p className="ant-upload-text">点击或拖拽文件</p>
+                  <p className="ant-upload-hint">仅凭取件码领取</p>
+                </Upload.Dragger>
+                {pendingFile ? <PickedFile file={pendingFile} /> : null}
+              </div>
+
+              <div className="zone-share-opts">
+                <div className="zone-field-label">传递设置</div>
+                <Form.Item label="备注（选填）" name="note">
+                  <Input placeholder="例如：会议纪要，给王工" maxLength={300} />
+                </Form.Item>
+                <Form.Item
+                  label="自定义取件码（选填，4-16 位字母/数字）"
+                  name="pickup_code"
+                  rules={[
+                    {
+                      pattern: /^[A-Za-z0-9]{4,16}$/,
+                      message: '取件码需为 4-16 位字母或数字',
+                    },
+                  ]}
+                >
+                  <Input
+                    placeholder="留空则自动生成 8 位取件码"
+                    maxLength={16}
+                    style={{ fontFamily: 'monospace', letterSpacing: 1 }}
+                  />
+                </Form.Item>
+                <div className="zone-opts-grid">
+                  <Form.Item label="有效期（小时）" name="expires_hours" initialValue={72}>
+                    <InputNumber min={1} max={8760} style={{ width: '100%' }} />
+                  </Form.Item>
+                  <Form.Item label="限下载次数（选填）" name="max_downloads">
+                    <InputNumber min={1} max={10000} style={{ width: '100%' }} placeholder="不限" />
+                  </Form.Item>
+                </div>
+              </div>
+            </div>
+
+            <div className="zone-actions">
+              <span className="muted zone-actions-tip">
+                <SafetyCertificateOutlined style={{ marginRight: 6 }} />
+                取件码仅展示一次，请妥善保存并告知对方
+              </span>
+              <Button
+                type="primary"
+                size="large"
+                icon={<QrcodeOutlined />}
+                loading={uploading}
+                disabled={!pendingFile}
+                onClick={() => void submit()}
+              >
+                生成取件码
+              </Button>
+            </div>
+          </div>
+        </div>
+      </Form>
+
+      <div className="panel zone-guide">
+        <div className="row-between">
+          <strong style={{ fontSize: 14 }}>私人传递使用步骤</strong>
+          <span className="muted" style={{ fontSize: 12 }}>
+            <LockOutlined style={{ marginRight: 5 }} />
+            取件码即凭证，请勿外传
+          </span>
+        </div>
+        <div className="zone-guide-steps">
+          {SHARE_STEPS.map((step, index) => (
+            <div className="zone-guide-step" key={step.title}>
+              <span className="zone-step-index">{index + 1}</span>
+              <span className="zone-step-icon">{step.icon}</span>
+              <div className="zone-step-text">
+                <strong>{step.title}</strong>
+                <span>{step.desc}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
 
       <Modal
         open={Boolean(result)}
@@ -428,21 +521,10 @@ function ShareTab() {
       >
         {result ? (
           <div className="stack" style={{ gap: 12, textAlign: 'center' }}>
-            <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-              请将取件码告知对方，仅展示一次：
-            </Typography.Paragraph>
-            <div
-              style={{
-                fontSize: 34,
-                fontWeight: 700,
-                letterSpacing: 8,
-                fontFamily: 'monospace',
-                color: '#0078d4',
-                userSelect: 'all',
-              }}
-            >
-              {result.code}
+            <div className="zone-code-badge">
+              <CheckCircleOutlined /> 仅展示一次，请立即复制
             </div>
+            <div className="zone-code-value">{result.code}</div>
             <Descriptions size="small" column={1} bordered>
               <Descriptions.Item label="文件">{result.filename}</Descriptions.Item>
               <Descriptions.Item label="大小">{formatBytes(result.sizeBytes)}</Descriptions.Item>
@@ -457,34 +539,46 @@ function ShareTab() {
           </div>
         ) : null}
       </Modal>
-
-      <div className="muted" style={{ fontSize: 12.5 }}>
-        <CopyOutlined /> 上传成功后系统展示取件码；对方访问「取件」页输入即可下载。文件对其他人不可见。
-      </div>
     </div>
   );
 }
 
 export function PublicZonePage() {
-  const [tab, setTab] = useState('public');
+  // 支持 ?tab=share 直接进入私人传递，便于分享链接
+  const [tab, setTab] = useState(() =>
+    new URLSearchParams(window.location.search).get('tab') === 'share' ? 'share' : 'public',
+  );
   return (
     <>
-      <div className="docs-hero">
-        <div className="container">
-          <h1>
-            <CloudUploadOutlined style={{ color: '#0078d4', marginRight: 10 }} />
-            文件共享区
-          </h1>
-          <p>公共区文件所有人可见、到期自动删除；私人传递凭取件码领取、对外不可见。</p>
-        </div>
-      </div>
+      <PageHero
+        icon={<CloudUploadOutlined />}
+        title="文件共享区"
+        description="公共区文件所有人可见、到期自动删除；私人传递凭取件码领取、对外不可见。"
+      />
       <div className="container section">
         <Tabs
+          className="zone-tabs"
           activeKey={tab}
           onChange={setTab}
           items={[
-            { key: 'public', label: '公共区', children: <PublicZoneTab /> },
-            { key: 'share', label: '私人传递', children: <ShareTab /> },
+            {
+              key: 'public',
+              label: (
+                <span>
+                  <CloudUploadOutlined /> 公共区
+                </span>
+              ),
+              children: <PublicZoneTab />,
+            },
+            {
+              key: 'share',
+              label: (
+                <span>
+                  <QrcodeOutlined /> 私人传递
+                </span>
+              ),
+              children: <ShareTab />,
+            },
           ]}
         />
       </div>

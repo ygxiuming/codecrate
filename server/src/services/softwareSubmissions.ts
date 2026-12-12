@@ -4,8 +4,10 @@ import { config } from '../config';
 import { getDb, nowIso } from '../db';
 import { badRequest, conflict, notFound } from '../http/errors';
 import {
+  normalizeCategoryList,
   normalizeCategoryPath,
   normalizeTagList,
+  parseCategoriesColumn,
   parseTagsColumn,
   serializeTags,
 } from './softwareMeta';
@@ -23,6 +25,7 @@ export interface SoftwareSubmissionRow {
   version: string;
   platform: string;
   category: string;
+  categories?: string;
   tags: string;
   description_md: string;
   note: string;
@@ -43,8 +46,11 @@ export interface SoftwareSubmissionRow {
 
 export type SubmissionStatus = SoftwareSubmissionRow['status'];
 
-/** 对外输出的投稿记录：tags 解析为数组。 */
-export type SerializedSubmission = Omit<SoftwareSubmissionRow, 'tags'> & { tags: string[] };
+/** 对外输出的投稿记录：tags / categories 解析为数组。 */
+export type SerializedSubmission = Omit<SoftwareSubmissionRow, 'tags' | 'categories'> & {
+  tags: string[];
+  categories: string[];
+};
 
 export interface CreateSubmissionInput {
   tempPath: string;
@@ -61,7 +67,14 @@ export interface CreateSubmissionInput {
 }
 
 function serializeSubmission(row: SoftwareSubmissionRow): SerializedSubmission {
-  return { ...row, tags: parseTagsColumn(row.tags) };
+  return {
+    ...row,
+    tags: parseTagsColumn(row.tags),
+    categories: parseCategoriesColumn(
+      (row as SoftwareSubmissionRow & { categories?: string }).categories,
+      row.category,
+    ),
+  };
 }
 
 export function getSubmissionById(id: number): SoftwareSubmissionRow | undefined {
@@ -215,6 +228,9 @@ export async function approveSubmission(
     version: latest.version,
     platform: latest.platform,
     category: latest.category || undefined,
+    categories: normalizeCategoryList([
+      ...parseCategoriesColumn(latest.categories, latest.category),
+    ]),
     tags: parseTagsColumn(latest.tags),
     descriptionMd: latest.description_md,
     source: 'submission',

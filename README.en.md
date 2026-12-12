@@ -72,7 +72,7 @@ CodeCrate pulls all of these inside the network: software packages archived by c
 - GitHub repo / issues / Star links in header and footer, plus an open-source callout on the home page.
 - "Admin login" entry in the top-right corner.
 - Optional shared access code for browsing and downloads.
-- **Software packages** — hierarchical category navigation (e.g. "Office / File management", up to 3 levels) plus tag filtering and latest/most-downloaded/name sorting; cards carry offline icons, details carry a Markdown description, SHA256 and a feedback thread, plus a checksum file download.
+- **Software packages** — hierarchical category navigation (e.g. "Development / IDE", up to 3 levels) plus tag filtering and latest/most-downloaded/name sorting; grouped as "package → version → platform build" so all builds of one package share a card. The detail drawer shows the Markdown description before version selection (version pills wrap when numerous), with SHA256, a feedback thread and a checksum file download.
 - **Software submissions** — users can upload installers with metadata for review; once an admin approves, the package is merged and published automatically (can be disabled in settings).
 - **Public file zone** — anyone can upload; remaining retention time is shown and files are deleted automatically on expiry.
 - **Pickup center** — enter a pickup code to download a private transfer, no login required.
@@ -87,7 +87,10 @@ CodeCrate pulls all of these inside the network: software packages archived by c
 - Official Marketplace / Open VSX dual-source search (keyword, category, downloads/updated sorting) with one-click caching; the cache dialog lists every historical version and platform-specific packages can pick a target platform.
 - Remote-SSH servers tied to versions with multi-platform caching; configure a mirror for automatic downloads or upload an offline server archive manually (version and commit are read from the bundled `product.json`).
 - Native Remote-SSH integration via the update-server-compatible `/api/vscode-update/commit:<commit>/server-<platform>/stable` endpoint (`remote.SSH.useOSS` + `ossDownloadUrl`), or `manual-bootstrap` for client-side download plus automatic SCP.
-- **Software package management** — upload manually (name/version/platform/hierarchical category/tags/icon/Markdown description) or drop files into `data/files/software/<category>/<name>/<version>/` for automatic scanning (a sibling `readme.md` / `<same-name>.md` is imported as the description, `icon.png` / `<same-name>.png` as the icon); supports category renaming with cascading child updates, bulk delete / recategorize / tag edits, stat cards and sorting.
+- **Software package management** — upload manually (name/version/platform/hierarchical category/tags/icon/Markdown description) or drop files into `data/files/software/<name>/` for automatic scanning; versions and platforms are parsed from filenames, unrecognized versions fall back to "Unknown" (a sibling `readme.md` / `<same-name>.md` is imported as the description, `icon.png` / `<same-name>.png` as the icon).
+  - **Grouped by package name**: all versions/builds of a package form one group with a unified "Edit software" dialog — name, categories (multi-select hierarchical), tags and Markdown description are updated across the whole group at once; the per-package "Edit" handles only that build's version/platform fields.
+  - Supports whole-group rename/recategorize, category renaming with cascading child updates, bulk delete / recategorize / tag edits, stat cards and sorting.
+- **Role-based admin accounts** — owner / admin roles; only owners can create, edit or delete admin accounts, cannot remove themselves or the last remaining owner; sessions carry the role and admin menus/routes are filtered accordingly.
 - **Submission review** — user submissions land in a pending queue; admins can adjust the note, tags and category, then approve (auto-merge and publish, source marked "submission") or reject (file removed, record kept), with rate limiting and a global toggle.
 - Task center: queued/running/succeeded/failed/cancelled stats, progress, automatic backoff retries, single & bulk retry/cancel, cleanup of finished/failed jobs, failure badge reminders, failure reasons and event logs.
 - Storage management: per-category usage, free disk space, per-item SHA256 verification, deletion and temp-file cleanup; one-click cache-folder scan syncs manually copied or deleted files.
@@ -110,13 +113,21 @@ CodeCrate pulls all of these inside the network: software packages archived by c
 
 ## Screenshots
 
-| VS Code installers | Extension market |
+**Home** — two-column hero plus a resource-distribution status panel; the whole catalog at a glance.
+
+<img src="docs/screenshots/home.png" alt="CodeCrate home" width="100%">
+
+**Software & extensions** — both grouped as "package → version → platform build": cards show aggregated info, the detail drawer shows the description before version selection, and version pills wrap automatically when there are many.
+
+| Software packages (hierarchical categories + tags) | Package details (docs + versions + feedback) |
+| --- | --- |
+| ![Software](docs/screenshots/software.png) | ![Software detail](docs/screenshots/software-detail.png) |
+
+| VS Code installers | Offline extension market (grouped by extension) |
 | --- | --- |
 | ![VS Code](docs/screenshots/vscode.png) | ![Extensions](docs/screenshots/extensions.png) |
 
-| Software packages | Package details (docs + feedback) |
-| --- | --- |
-| ![Software](docs/screenshots/software.png) | ![Software detail](docs/screenshots/software-detail.png) |
+**File transfer & community** — public zone, private pickup codes, message board and access analytics.
 
 | Public file zone | Pickup center |
 | --- | --- |
@@ -126,9 +137,15 @@ CodeCrate pulls all of these inside the network: software packages archived by c
 | --- | --- |
 | ![Board](docs/screenshots/board.png) | ![Analytics](docs/screenshots/analytics.png) |
 
-| Software admin | File zone admin |
+**Admin console** — software and extensions maintained by name, with role-based accounts (owner / admin).
+
+| Software admin (grouped by package) | Extension admin (grouped by extension) |
 | --- | --- |
-| ![Software admin](docs/screenshots/admin-software.png) | ![Files admin](docs/screenshots/admin-files.png) |
+| ![Software admin](docs/screenshots/admin-software.png) | ![Extension admin](docs/screenshots/admin-extensions.png) |
+
+| Admin accounts | File zone admin |
+| --- | --- |
+| ![Admin accounts](docs/screenshots/admin-accounts.png) | ![Files admin](docs/screenshots/admin-files.png) |
 
 ## Quick start
 

@@ -76,6 +76,50 @@ export interface ExtensionVersion {
   publishedAt: string;
 }
 
+/** 按「插件 -> 版本 -> 平台」聚合的层级结构 */
+export interface ExtensionGroupPackage {
+  id: number;
+  version: string;
+  platform: string;
+  filename: string;
+  engineRange: string | null;
+  sizeBytes: number;
+  sha256: string;
+  downloadCount: number;
+  publishedAt: string | null;
+  createdAt: string;
+  source: string;
+}
+
+export interface ExtensionGroupVersion {
+  version: string;
+  engineRange: string | null;
+  packages: ExtensionGroupPackage[];
+  totalSize: number;
+  downloadCount: number;
+  updatedAt: string;
+}
+
+export interface ExtensionGroup {
+  id: string;
+  publisher: string;
+  name: string;
+  displayName: string;
+  description: string;
+  categories: string[];
+  keywords: string[];
+  dependencies: string[];
+  extensionPack: string[];
+  iconUrl: string | null;
+  versions: ExtensionGroupVersion[];
+  latestVersion: string;
+  versionCount: number;
+  packageCount: number;
+  totalSize: number;
+  downloadCount: number;
+  updatedAt: string;
+}
+
 export interface RemotePlatformArtifact {
   id: string;
   label: string;
@@ -137,6 +181,50 @@ export interface SoftwareDetail extends SoftwarePackage {
   createdAt: string;
 }
 
+/* 软件组三层结构：软件名 -> 版本 -> 平台安装包（与 VSCode 一致） */
+export interface SoftwareGroupPackage {
+  id: number;
+  version: string;
+  platform: string;
+  filename: string;
+  iconUrl: string | null;
+  sizeBytes: number;
+  sha256: string;
+  downloadCount: number;
+  category: string;
+  categories: string[];
+  tags: string[];
+  descriptionMd: string;
+  source: string;
+  verifiedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SoftwareGroupVersion {
+  version: string;
+  packages: SoftwareGroupPackage[];
+  totalSize: number;
+  downloadCount: number;
+  updatedAt: string;
+}
+
+export interface SoftwareGroup {
+  name: string;
+  category: string;
+  categories: string[];
+  tags: string[];
+  iconUrl: string | null;
+  versions: SoftwareGroupVersion[];
+  latestVersion: string;
+  versionCount: number;
+  packageCount: number;
+  totalSize: number;
+  downloadCount: number;
+  updatedAt: string;
+  descriptionMd: string;
+}
+
 export interface SoftwareCategory {
   category: string;
   count: number;
@@ -153,6 +241,7 @@ export interface AdminSoftwareRow {
   version: string;
   platform: string;
   category: string;
+  categories?: string[];
   tags: string[];
   filename: string;
   iconUrl: string | null;
@@ -188,6 +277,7 @@ export interface SoftwareSubmission {
   version: string;
   platform: string;
   category: string;
+  categories?: string[];
   tags: string[];
   description_md: string;
   note: string;
@@ -204,7 +294,13 @@ export interface SoftwareSubmission {
   updated_at: string;
 }
 
-export type SoftwareBatchAction = 'delete' | 'set_category' | 'add_tags' | 'remove_tags';
+export type SoftwareBatchAction =
+  | 'delete'
+  | 'set_category'
+  | 'add_tags'
+  | 'remove_tags'
+  | 'normalize_from_filename'
+  | 'set_meta';
 
 export interface SoftwareScanResult {
   scannedFiles: number;
@@ -340,6 +436,17 @@ export interface AdminCommentRow {
 }
 
 /* ---------------- 任务中心 ---------------- */
+
+export type AdminRole = 'owner' | 'admin';
+
+export interface AdminAccount {
+  id: number;
+  username: string;
+  role: AdminRole;
+  last_login_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
 
 export interface TaskStats {
   queued: number;

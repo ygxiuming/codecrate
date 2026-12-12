@@ -6,6 +6,8 @@ import { ApiError } from '../http/errors';
 import { hashFile, resolveWithin, toRelative } from '../storage/paths';
 import { logger } from '../logger';
 import { saveIcon } from './icons';
+import { detectSoftwareMeta } from './softwareMetaDetect';
+import { UNCATEGORIZED, UNKNOWN_VERSION } from './softwareMeta';
 import { getSetting } from './settings';
 
 export interface SoftwareScanResult {
@@ -134,20 +136,51 @@ interface ParsedLocation {
   version: string;
 }
 
-function parseLocation(file: FileEntry, filename: string): ParsedLocation | null {
-  const parts = file.segments;
+/**
+ * 目录约定（四层）：<类别>/<软件名>/<版本>/<安装包>。
+ * 关键点：文件名解析出的软件名优先，目录首段只在它确实是"类别目录"时才作为类别；
+ * 像 software/zcode/ZCode-4.2.0-linux-x64.deb 这种把软件名当目录名的情况，
+ * 不能把 zcode 当作类别，否则就会出现「软件名出现在类别里」。
+ */
+function parseLocation(
+  file: FileEntry,
+  filename: string,
+  detectedName: string,
+): ParsedLocation | null {
+  const parts = file.segments; // 例：['zcode','ZCode-4.2.0-linux-x64.deb']
   const stem = filename.replace(/\.[^.]+$/, '');
-  if (parts.length === 1) return { category: '未分类', name: stem, version: '' };
-  if (parts.length === 2) return { category: parts[0], name: stem, version: '' };
-  if (parts.length === 3) return { category: parts[0], name: parts[1], version: '' };
-  if (parts.length === 4) {
-    return {
-      category: parts[0],
-      name: parts[1],
-      version: parts[2] === GENERIC_VERSION_DIR ? '' : parts[2],
-    };
+  const dirs = parts.slice(0, -1); // 去掉文件名，只剩目录段
+  const name = detectedName || stem;
+
+  const sameName = (value: string): boolean =>
+    value.trim().toLowerCase().replace(/[\s_.-]+/g, '') ===
+    name.trim().toLowerCase().replace(/[\s_.-]+/g, '');
+
+  // 末段目录是软件名（与解析出的软件名一致）时，它是软件层而非类别层。
+  const lastDir = dirs[dirs.length - 1];
+  const softwareDirIsLast = lastDir ? sameName(lastDir) : false;
+
+  let category = UNCATEGORIZED;
+  let version = '';
+
+  if (dirs.length >= 1 && softwareDirIsLast) {
+    // <类别>/<软件名>[/<版本>]/<文件>：末段是软件名，倒数第二段才是类别，再往前是版本。
+    if (dirs.length >= 2) category = dirs[dirs.length - 2];
+    if (dirs.length >= 3) {
+      const versionDir = dirs[dirs.length - 3];
+      version = versionDir === GENERIC_VERSION_DIR ? '' : versionDir;
+    }
+  } else if (dirs.length >= 1) {
+    // 没有软件名目录（如 software/zcode/xxx.deb 里 zcode 其实是软件名）：
+    // 若目录名等于软件名则视作软件层，类别留空；否则按旧约定 <类别>/<文件>。
+    if (dirs.length === 1 && sameName(dirs[0])) {
+      category = UNCATEGORIZED;
+    } else {
+      category = dirs[0];
+    }
   }
-  return null;
+
+  return { category, name, version };
 }
 
 function scanSoftwarePackages(
@@ -229,8 +262,8 @@ function scanSoftwarePackages(
 
   const insert = db.prepare(
     `INSERT INTO software_packages
-      (name, version, platform, category, description_md, filename, stored_path, icon_path, size_bytes, sha256, source, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scan', ?)
+      (name, version, platform, category, categories, description_md, filename, stored_path, icon_path, size_bytes, sha256, source, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scan', ?)
      ON CONFLICT(stored_path) DO UPDATE SET
        filename = excluded.filename,
        size_bytes = excluded.size_bytes,
@@ -253,7 +286,9 @@ function scanSoftwarePackages(
   return (async () => {
     for (const file of packageFiles) {
       const filename = file.segments[file.segments.length - 1];
-      const location = parseLocation(file, filename);
+      // 先从文件名识别软件名，parseLocation 需要它来区分「软件名目录」与「类别目录」。
+      const detected = detectSoftwareMeta(filename);
+      const location = parseLocation(file, filename, detected.name);
       if (!location) {
         recordError(`跳过 ${file.relative}：目录层级过深，应为 <分类>/<软件名>/<版本>/<文件>`);
         result.skipped += 1;
@@ -275,11 +310,19 @@ function scanSoftwarePackages(
         const iconRelative = iconFor(file);
         const iconPath =
           iconRelative && iconRelative.length <= 1024 ? await importIcon(iconRelative) : null;
+        // 文件名带「版本 + 平台」时以解析结果为准，把同一软件的各平台包归到同一 name/version；
+        // 普通文件名（如 setup.exe）保持目录约定的解析结果，避免误改用户显式命名。
+        const structured = Boolean(detected.version && detected.platform);
+        const packageName = structured ? detected.name : location.name;
+        // 无版本（既无文件名版本也无目录版本）统一归入「未知版本」。
+        const packageVersion = (structured ? detected.version : location.version) || UNKNOWN_VERSION;
+        const category = location.category || UNCATEGORIZED;
         const info = insert.run(
-          location.name,
-          location.version,
-          '',
-          location.category,
+          packageName,
+          packageVersion,
+          detected.platform,
+          category,
+          JSON.stringify([category]),
           description ?? '',
           filename,
           file.relative,
@@ -319,7 +362,9 @@ function removeMissingSoftware(result: SoftwareScanResult): void {
 
 /**
  * 扫描 data/files/software 目录：
- * - 约定 <分类>/<软件名>/<版本>/<安装包文件>，兼容 1~3 层浅目录；
+ * - 层级约定 <类别>/<软件名>/<版本>/<安装包文件>，兼容浅目录；
+ *   文件名能解析出软件名/版本/平台时以文件名为准，且软件名目录不会被误当类别；
+ *   无版本统一归入「未知版本」；
  * - 同目录 readme.md / 说明.md 或 <同名>.md 作为安装包说明导入；
  * - 同目录 icon.png 或 <同名>.png/jpg/webp/gif 作为安装包图标导入（不索引为安装包）；
  * - 已存在文件大小变化时重算 SHA256；文件被删除时移除索引（说明编辑不受影响）。

@@ -11,8 +11,10 @@ import {
   storageRelative,
 } from '../storage/paths';
 import {
-  normalizeCategoryPath,
+  normalizeCategoryList,
   normalizeTagList,
+  normalizeVersion,
+  serializeCategories,
   serializeTags,
 } from './softwareMeta';
 import { saveIcon } from './icons';
@@ -23,6 +25,7 @@ export interface SoftwareRow {
   version: string;
   platform: string;
   category: string;
+  categories: string;
   tags: string;
   description_md: string;
   filename: string;
@@ -44,6 +47,7 @@ export interface ImportSoftwareInput {
   version?: string;
   platform?: string;
   category?: string;
+  categories?: readonly string[];
   tags?: readonly string[];
   descriptionMd?: string;
   /** 可选的本地图标（png/jpg/jpeg/webp/gif），按内容哈希存入 icons 目录。 */
@@ -59,6 +63,7 @@ export interface ImportSoftwareResult {
   version: string;
   platform: string;
   category: string;
+  categories: string[];
   filename: string;
   storedPath: string;
   sizeBytes: number;
@@ -87,9 +92,15 @@ export async function importSoftwarePackage(
   const filename = safeFilename(input.originalName, `package-${Date.now()}`);
 
   const name = (input.name?.trim() || displayName.replace(/\.[^.]+$/, '') || filename).slice(0, 120);
-  const version = input.version?.trim().slice(0, 80) ?? '';
+  // 层级：软件名 -> 版本 -> 平台包；空版本统一归入「未知版本」。
+  const version = normalizeVersion(input.version);
   const platform = input.platform?.trim().slice(0, 80) ?? '';
-  const category = normalizeCategoryPath(input.category);
+  const categories = normalizeCategoryList([
+    ...(input.categories ?? []),
+    ...(input.category ? [input.category] : []),
+  ]);
+  // 主类别取第一个，用于存储目录约定；存储路径仍用「通用」占位空版本，与扫描保持一致。
+  const category = categories[0];
   const tags = serializeTags(normalizeTagList(input.tags ?? []));
   const descriptionMd = input.descriptionMd?.slice(0, 200_000) ?? '';
 
@@ -133,14 +144,15 @@ export async function importSoftwarePackage(
   const result = getDb()
     .prepare(
       `INSERT INTO software_packages
-        (name, version, platform, category, tags, description_md, filename, stored_path, icon_path, size_bytes, sha256, source)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (name, version, platform, category, categories, tags, description_md, filename, stored_path, icon_path, size_bytes, sha256, source)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       name,
       version,
       platform,
       category,
+      serializeCategories(categories),
       tags,
       descriptionMd,
       displayName,
@@ -157,6 +169,7 @@ export async function importSoftwarePackage(
     version,
     platform,
     category,
+    categories,
     filename: displayName,
     storedPath: relativePath,
     sizeBytes: size,

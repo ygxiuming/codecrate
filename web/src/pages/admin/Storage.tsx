@@ -65,6 +65,7 @@ export function StoragePage() {
   const [keyword, setKeyword] = useState('');
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [verifying, setVerifying] = useState<number | null>(null);
   const [scanning, setScanning] = useState(false);
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
@@ -80,12 +81,12 @@ export function StoragePage() {
     setLoading(true);
     api
       .get<{ items: StorageArtifact[]; total: number; page: number; pageSize: number }>(
-        `/api/admin/storage/artifacts${qs({ type, page, pageSize: 20, q })}`,
+        `/api/admin/storage/artifacts${qs({ type, page, pageSize, q })}`,
       )
       .then(setData)
       .catch((error) => message.error((error as Error).message))
       .finally(() => setLoading(false));
-  }, [type, page, q]);
+  }, [type, page, pageSize, q]);
 
   useEffect(() => {
     loadUsage();
@@ -292,7 +293,7 @@ export function StoragePage() {
           loading={loading}
           dataSource={data?.items ?? []}
           pagination={false}
-          scroll={{ x: 1150 }}
+          scroll={{ x: 1150, y: 520 }}
           columns={[
             {
               title: '文件',
@@ -408,10 +409,12 @@ export function StoragePage() {
         <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
           <Pagination
             current={data?.page ?? page}
-            pageSize={data?.pageSize ?? 20}
+            pageSize={pageSize}
             total={data?.total ?? 0}
             showTotal={(total) => `共 ${total} 个资源`}
-            onChange={(nextPage) => setPage(nextPage)}
+            showSizeChanger
+            pageSizeOptions={[10, 20, 50, 100]}
+            onChange={(nextPage, nextSize) => { setPage(nextPage); setPageSize(nextSize); }}
           />
         </div>
       </div>

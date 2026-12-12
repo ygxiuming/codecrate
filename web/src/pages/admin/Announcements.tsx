@@ -189,7 +189,7 @@ export function AnnouncementsPage() {
           loading={loading}
           dataSource={items}
           pagination={false}
-          scroll={{ x: 980 }}
+          scroll={{ x: 980, y: 520 }}
           columns={[
             {
               title: '公告',

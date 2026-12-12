@@ -41,9 +41,9 @@ authRouter.post(
     const { username, password } = parseBody(loginSchema, req.body);
     const normalized = username.trim().toLowerCase();
     const admin = getDb()
-      .prepare('SELECT id, username, password_hash FROM admin_users WHERE username = ?')
+      .prepare('SELECT id, username, password_hash, role FROM admin_users WHERE username = ?')
       .get(normalized) as
-      | { id: number; username: string; password_hash: string }
+      | { id: number; username: string; password_hash: string; role: 'owner' | 'admin' }
       | undefined;
 
     const hash = admin?.password_hash ?? (await getDummyHash());
@@ -57,7 +57,12 @@ authRouter.post(
       throw unauthorized('用户名或密码不正确');
     }
 
-    const { token } = createSession(admin.id, req.ip ?? null, req.get('user-agent') ?? null);
+    const { token } = createSession(
+      admin.id,
+      req.ip ?? null,
+      req.get('user-agent') ?? null,
+      admin.role,
+    );
     getDb()
       .prepare('UPDATE admin_users SET last_login_at = ?, updated_at = ? WHERE id = ?')
       .run(nowIso(), nowIso(), admin.id);
@@ -67,7 +72,7 @@ authRouter.post(
       actor: admin.username,
       actorId: admin.id,
     });
-    res.json({ admin: { id: admin.id, username: admin.username } });
+    res.json({ admin: { id: admin.id, username: admin.username, role: admin.role } });
   }),
 );
 
@@ -90,7 +95,9 @@ authRouter.post(
 );
 
 authRouter.get('/me', requireAdmin, (req, res) => {
-  res.json({ admin: { id: req.admin?.id, username: req.admin?.username } });
+  res.json({
+    admin: { id: req.admin?.id, username: req.admin?.username, role: req.admin?.role },
+  });
 });
 
 authRouter.post(

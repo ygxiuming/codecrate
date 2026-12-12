@@ -19,8 +19,15 @@ import { intParam, optionalString, parseBody, parsePagination } from '../http/va
 import { normalizeIp } from '../analytics/visitor';
 import { getPublicConfig, getSetting } from '../services/settings';
 import { getSoftwareById } from '../services/softwareUpload';
-import { coerceTagInput, parseTagsColumn } from '../services/softwareMeta';
+import {
+  coerceCategoryInput,
+  coerceTagInput,
+  parseCategoriesColumn,
+  parseTagsColumn,
+} from '../services/softwareMeta';
 import { createSubmission } from '../services/softwareSubmissions';
+import { getSoftwareGroupByName, listAllSoftwareGroups } from '../services/softwareGroups';
+import { getExtensionGroupById, listExtensionGroups } from '../services/extensionGroups';
 import { iconPublicUrl } from '../services/icons';
 import { getStorageUsage } from '../storage/usage';
 import { removeIfExists } from '../storage/paths';
@@ -419,6 +426,34 @@ publicRouter.get(
   }),
 );
 
+// 插件三层分组：插件名称 -> 版本 -> 平台包
+publicRouter.get(
+  '/extension-groups',
+  asyncHandler(async (req, res) => {
+    const search = optionalString(req.query.q, 120) ?? '';
+    const category = optionalString(req.query.category, 80);
+    const sort = optionalString(req.query.sort, 20) ?? 'downloads';
+    const groups = listExtensionGroups({ search, category });
+    if (sort === 'name') {
+      groups.sort((a, b) => a.displayName.localeCompare(b.displayName, 'zh-CN'));
+    } else if (sort === 'updated') {
+      groups.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    } else {
+      groups.sort((a, b) => b.downloadCount - a.downloadCount);
+    }
+    res.json({ items: groups, total: groups.length });
+  }),
+);
+
+publicRouter.get(
+  '/extension-group/:extensionId',
+  asyncHandler(async (req, res) => {
+    const group = getExtensionGroupById(String(req.params.extensionId));
+    if (!group) throw notFound('插件尚未缓存');
+    res.json({ group });
+  }),
+);
+
 publicRouter.get(
   '/remote-servers',
   asyncHandler(async (req, res) => {
@@ -550,6 +585,7 @@ interface SoftwarePublicRow {
   version: string;
   platform: string;
   category: string;
+  categories: string;
   tags: string;
   filename: string;
   icon_path: string | null;
@@ -577,8 +613,9 @@ publicRouter.get(
   asyncHandler(async (_req, res) => {
     const rows = getDb()
       .prepare(
-        `SELECT category, COUNT(*) AS count FROM software_packages
-         GROUP BY category ORDER BY category`,
+        `SELECT ct.value AS category, COUNT(*) AS count
+         FROM software_packages AS sp, json_each(sp.categories) AS ct
+         GROUP BY ct.value ORDER BY ct.value`,
       )
       .all() as Array<{ category: string; count: number }>;
     res.json({ items: rows });
@@ -615,15 +652,25 @@ publicRouter.get(
     const params: unknown[] = [];
     if (search) {
       conditions.push(
-        '(lower(name) LIKE ? OR lower(version) LIKE ? OR lower(platform) LIKE ? OR lower(category) LIKE ? OR lower(tags) LIKE ? OR lower(description_md) LIKE ?)',
+        '(lower(name) LIKE ? OR lower(version) LIKE ? OR lower(platform) LIKE ? OR lower(category) LIKE ? OR lower(categories) LIKE ? OR lower(tags) LIKE ? OR lower(description_md) LIKE ?)',
       );
       const like = `%${search}%`;
-      params.push(like, like, like, like, like, like);
+      params.push(like, like, like, like, like, like, like);
     }
     if (category) {
-      // 多级分类按前缀匹配：选中「开发工具」时包含「开发工具/IDE」
-      conditions.push(`(category = ? OR category LIKE ? ESCAPE '\\')`);
-      params.push(category, `${escapeLike(category)}/%`);
+      // 主类别 + 多类别任一命中（支持前缀匹配多级路径）
+      conditions.push(
+        `(category = ? OR category LIKE ? ESCAPE '\\' OR EXISTS (
+           SELECT 1 FROM json_each(software_packages.categories) AS ct
+           WHERE ct.value = ? OR ct.value LIKE ? ESCAPE '\\'
+         ))`,
+      );
+      params.push(
+        category,
+        `${escapeLike(category)}/%`,
+        category,
+        `${escapeLike(category)}/%`,
+      );
     }
     if (tag) {
       conditions.push(
@@ -640,7 +687,7 @@ publicRouter.get(
     ).count;
     const rows = db
       .prepare(
-        `SELECT id, name, version, platform, category, tags, filename, icon_path, size_bytes, sha256,
+        `SELECT id, name, version, platform, category, categories, tags, filename, icon_path, size_bytes, sha256,
                 download_count, source, updated_at
          FROM software_packages ${where}
          ORDER BY ${SOFTWARE_SORTS[sort as keyof typeof SOFTWARE_SORTS]}
@@ -654,6 +701,7 @@ publicRouter.get(
         version: row.version,
         platform: row.platform,
         category: row.category,
+        categories: parseCategoriesColumn(row.categories, row.category),
         tags: parseTagsColumn(row.tags),
         filename: row.filename,
         iconUrl: iconPublicUrl(row.icon_path),
@@ -667,6 +715,52 @@ publicRouter.get(
       page,
       pageSize,
     });
+  }),
+);
+
+/** 软件组列表：按软件名聚合，每个软件含 versions[] -> packages[]。 */
+publicRouter.get(
+  '/software/groups',
+  asyncHandler(async (req, res) => {
+    const search = (optionalString(req.query.q, 120) ?? '').toLowerCase();
+    const category = optionalString(req.query.category, 80);
+    const tag = optionalString(req.query.tag, 24);
+    const { page, pageSize } = parsePagination(req.query as Record<string, unknown>, {
+      pageSize: 12,
+      maxPageSize: 60,
+    });
+    let groups = listAllSoftwareGroups();
+    if (search) {
+      groups = groups.filter((group) =>
+        [group.name, group.latestVersion, ...group.categories, ...group.tags]
+          .join(' ')
+          .toLowerCase()
+          .includes(search),
+      );
+    }
+    if (category) {
+      groups = groups.filter((group) =>
+        group.categories.some(
+          (value) => value === category || value.startsWith(`${category}/`),
+        ),
+      );
+    }
+    if (tag) groups = groups.filter((group) => group.tags.includes(tag));
+    const total = groups.length;
+    const items = groups.slice((page - 1) * pageSize, page * pageSize);
+    res.json({ items, total, page, pageSize });
+  }),
+);
+
+/** 单个软件组详情：完整版本 + 每版本的平台安装包，供前台详情抽屉展示下载。 */
+publicRouter.get(
+  '/software/group/:name',
+  asyncHandler(async (req, res) => {
+    const name = optionalString(req.params.name, 120);
+    if (!name) throw notFound('软件不存在');
+    const group = getSoftwareGroupByName(name);
+    if (!group) throw notFound('软件不存在');
+    res.json(group);
   }),
 );
 

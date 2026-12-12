@@ -1,43 +1,68 @@
+# CodeCrate · 源码部署（不打包、不生成 dist）
+#
+# 启动：docker compose up -d --build
+# 入口：http://<宿主机IP>:${WEB_PORT:-5173}   前端 Vite dev（源码热更新）
+#       http://<宿主机IP>:${API_PORT:-3000}   后端 API（前端已自动代理 /api、/icons）
+#
+# 实现要点：
+#   - 单容器内 concurrently 同时跑 server(tsx watch src/index.ts) 与 web(vite)
+#   - 整个仓库 bind mount 到 /app，改源码即时生效；node_modules 用匿名卷保留
+#   - Vite 的 /api、/icons 代理指向 127.0.0.1:3000，与同容器的后端天然互通
 name: codecrate
 
 services:
-  registry:
-    image: ${IMAGE_NAME:-codecrate:1.1.0}
+  app:
     build:
       context: .
-      dockerfile: Dockerfile
-      args:
-        VERSION: ${IMAGE_TAG:-1.1.0}
+      dockerfile: Dockerfile.dev
+    image: codecrate:source
     container_name: ${CONTAINER_NAME:-codecrate}
     restart: unless-stopped
+    init: true
+    stdin_open: true
+    tty: true
+    # Vite 默认只监听 localhost，必须显式 --host 0.0.0.0 才能从容器外访问。
+    command:
+      - sh
+      - -c
+      - >-
+        concurrently -n api,web -c blue,green
+        "npm --workspace server run dev"
+        "npm --workspace web run dev -- --host 0.0.0.0"
     ports:
-      - "${APP_PORT:-3000}:3000"
+      - "${WEB_PORT:-5173}:5173"
+      - "${API_PORT:-3000}:3000"
     environment:
-      NODE_ENV: production
+      NODE_ENV: development
+      HOST: 0.0.0.0
       PORT: 3000
       DATA_DIR: /data
       STORAGE_DIR: /data/files
       DB_PATH: /data/registry.db
-      WEB_DIST: /app/web/dist
       SITE_NAME: ${SITE_NAME:-CodeCrate 离线部署源}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
       TRUST_PROXY: ${TRUST_PROXY:-false}
-      COOKIE_SECURE: ${COOKIE_SECURE:-auto}
+      # 源码部署走 http，Cookie 不需要 Secure
+      COOKIE_SECURE: ${COOKIE_SECURE:-never}
       NETWORK_ALLOWED_PRIVATE_HOSTS: ${NETWORK_ALLOWED_PRIVATE_HOSTS:-}
       CACHE_CONCURRENCY: ${CACHE_CONCURRENCY:-3}
       ACCESS_LOG_RETENTION_DAYS: ${ACCESS_LOG_RETENTION_DAYS:-90}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       TZ: ${TZ:-Asia/Shanghai}
     volumes:
-      # 数据目录映射到宿主机：数据库、安装包、插件、Remote-SSH server 全部落在
-      # 这里，容器重建或升级不会丢失。可通过 DATA_DIR_HOST 改到其他路径。
+      # 源码 bind mount：宿主机改代码 → 容器内 tsx watch / vite HMR 即时生效
+      - .:/app
+      # 依赖用宿主机目录映射（非匿名卷），便于离线携带与备份。
+      # 首次使用：解压随附的 node_modules.tar.gz 到仓库根目录，得到 ./node_modules。
+      - "${NODE_MODULES_HOST:-./node_modules}:/app/node_modules"
+      # 数据库、安装包、插件等持久化在宿主机，容器重建不丢数据
       - "${DATA_DIR_HOST:-./data}:/data"
     security_opt:
       - no-new-privileges:true
-    stop_grace_period: 30s
+    stop_grace_period: 10s
     healthcheck:
       test:
         [
@@ -49,7 +74,7 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 25s
+      start_period: 20s
     logging:
       driver: json-file
       options:

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { adminAccountsRouter } from './accounts';
 import { adminAnnouncementsRouter } from './announcements';
 import { adminCommentsRouter } from './comments';
 import { adminExtensionsRouter } from './extensions';
@@ -15,6 +16,7 @@ import { adminVscodeRouter } from './vscode';
 
 export const adminRouter = Router();
 
+adminRouter.use('/accounts', adminAccountsRouter);
 adminRouter.use('/', adminOverviewRouter);
 adminRouter.use('/', adminVscodeRouter);
 adminRouter.use('/announcements', adminAnnouncementsRouter);

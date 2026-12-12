@@ -11,11 +11,16 @@ import { intParam, optionalString, parseBody, parsePagination } from '../../http
 import { audit } from '../../services/audit';
 import { iconPublicUrl, saveIcon } from '../../services/icons';
 import {
+  coerceCategoryInput,
   coerceTagInput,
   isValidCategoryPath,
+  normalizeCategoryList,
   normalizeCategoryPath,
   normalizeTagList,
+  normalizeVersion,
+  parseCategoriesColumn,
   parseTagsColumn,
+  serializeCategories,
   serializeTags,
 } from '../../services/softwareMeta';
 import {
@@ -27,6 +32,8 @@ import {
   updateSubmission,
   type SubmissionStatus,
 } from '../../services/softwareSubmissions';
+import { detectSoftwareMeta } from '../../services/softwareMetaDetect';
+import { listAllSoftwareGroups } from '../../services/softwareGroups';
 import { isSoftwareScanRunning, scanSoftware } from '../../services/softwareScan';
 import {
   getSoftwareById,
@@ -127,9 +134,19 @@ adminSoftwareRouter.get(
       params.push(like, like, like, like, like, like);
     }
     if (category) {
-      // 多级分类按前缀匹配：选中「开发工具」时包含「开发工具/IDE」
-      conditions.push(`(category = ? OR category LIKE ? ESCAPE '\\')`);
-      params.push(category, `${escapeLike(category)}/%`);
+      // 主类别按前缀匹配；多类别用 json_each 命中任意一个即可。
+      conditions.push(
+        `(category = ? OR category LIKE ? ESCAPE '\\' OR EXISTS (
+           SELECT 1 FROM json_each(software_packages.categories) AS ct
+           WHERE ct.value = ? OR ct.value LIKE ? ESCAPE '\\'
+         ))`,
+      );
+      params.push(
+        category,
+        `${escapeLike(category)}/%`,
+        category,
+        `${escapeLike(category)}/%`,
+      );
     }
     if (tag) {
       conditions.push(
@@ -146,7 +163,7 @@ adminSoftwareRouter.get(
     ).count;
     const rows = db
       .prepare(
-        `SELECT id, name, version, platform, category, tags, filename, size_bytes, sha256,
+        `SELECT id, name, version, platform, category, categories, tags, filename, size_bytes, sha256,
                 icon_path, download_count, source, verified_at, created_at, updated_at
          FROM software_packages ${where} ORDER BY ${SORT_ORDERS[sort]} LIMIT ? OFFSET ?`,
       )
@@ -155,6 +172,7 @@ adminSoftwareRouter.get(
       items: rows.map((row) => ({
         ...row,
         tags: parseTagsColumn(row.tags),
+        categories: parseCategoriesColumn(row.categories, row.category),
         iconUrl: iconPublicUrl(row.icon_path),
       })),
       total,
@@ -164,13 +182,40 @@ adminSoftwareRouter.get(
   }),
 );
 
+/** 后台软件组层级视图：按软件名 -> 版本 -> 平台包聚合，供分组管理页。 */
+adminSoftwareRouter.get(
+  '/groups',
+  asyncHandler(async (req, res) => {
+    const search = (optionalString(req.query.q, 120) ?? '').toLowerCase();
+    const category = optionalString(req.query.category, 80);
+    let groups = listAllSoftwareGroups();
+    if (search) {
+      groups = groups.filter((group) =>
+        [group.name, group.category, ...group.categories, group.latestVersion, ...group.tags]
+          .join(' ')
+          .toLowerCase()
+          .includes(search),
+      );
+    }
+    if (category) {
+      groups = groups.filter((group) =>
+        group.categories.some(
+          (value) => value === category || value.startsWith(`${category}/`),
+        ),
+      );
+    }
+    res.json({ items: groups, total: groups.length });
+  }),
+);
+
 adminSoftwareRouter.get(
   '/categories',
   asyncHandler(async (_req, res) => {
     const rows = getDb()
       .prepare(
-        `SELECT category, COUNT(*) AS count, COALESCE(SUM(size_bytes), 0) AS bytes
-         FROM software_packages GROUP BY category ORDER BY category`,
+        `SELECT ct.value AS category, COUNT(*) AS count, COALESCE(SUM(sp.size_bytes), 0) AS bytes
+         FROM software_packages AS sp, json_each(sp.categories) AS ct
+         GROUP BY ct.value ORDER BY ct.value`,
       )
       .all() as Array<{ category: string; count: number; bytes: number }>;
     res.json({ items: rows });
@@ -248,6 +293,142 @@ adminSoftwareRouter.post(
   }),
 );
 
+/** 按软件名整体改名：把该软件名下的全部版本/平台包一起改，保持三层归属不变。 */
+adminSoftwareRouter.post(
+  '/software-rename',
+  asyncHandler(async (req, res) => {
+    const schema = z
+      .object({ from: z.string().trim().min(1).max(120), to: z.string().trim().min(1).max(120) })
+      .strict();
+    const { from, to } = parseBody(schema, req.body);
+    if (from === to) {
+      res.json({ changed: 0 });
+      return;
+    }
+    const db = getDb();
+    const info = db
+      .prepare(
+        `UPDATE software_packages SET name = ?, updated_at = ? WHERE name = ? COLLATE NOCASE`,
+      )
+      .run(to, nowIso(), from);
+    audit(req, {
+      action: 'software.rename',
+      targetType: 'software',
+      targetId: from,
+      detail: { from, to, changed: info.changes },
+    });
+    res.json({ changed: info.changes });
+  }),
+);
+
+/** 按软件名整体改分类：把该软件名下全部版本/平台包归到同一组类别，支持多分类。 */
+adminSoftwareRouter.post(
+  '/software-categories',
+  asyncHandler(async (req, res) => {
+    const schema = z
+      .object({
+        name: z.string().trim().min(1).max(120),
+        categories: z.array(z.string().trim().min(1).max(80)).max(12),
+      })
+      .strict();
+    const { name, categories } = parseBody(schema, req.body);
+    const list = normalizeCategoryList(categories);
+    if (list.length === 0) throw badRequest('请至少选择一个分类');
+    for (const category of list) {
+      if (!isValidCategoryPath(category)) throw badRequest(`分类路径不合法：${category}`);
+    }
+    const info = getDb()
+      .prepare(
+        'UPDATE software_packages SET category = ?, categories = ?, updated_at = ? WHERE name = ? COLLATE NOCASE',
+      )
+      .run(list[0], serializeCategories(list), nowIso(), name);
+    audit(req, {
+      action: 'software.set_categories',
+      targetType: 'software',
+      targetId: name,
+      detail: { name, categories: list, changed: info.changes },
+    });
+    res.json({ changed: info.changes, categories: list });
+  }),
+);
+
+/**
+ * 软件层级统一元数据入口：按软件名一次性更新该软件所有版本/平台包的
+ * 名称、类别、标签与说明文档。这些属性属于「软件」而非单个安装包，
+ * 必须整组同步，否则前台按并集聚合出的标签/类别/说明会在各版本间不一致。
+ * 版本、平台属于安装包层级，仍走单包编辑（PUT /:id）。
+ */
+adminSoftwareRouter.post(
+  '/software-meta',
+  asyncHandler(async (req, res) => {
+    const schema = z
+      .object({
+        name: z.string().trim().min(1).max(120),
+        newName: z.string().trim().min(1).max(120).optional(),
+        categories: z.array(z.string().trim().min(1).max(80)).max(12).optional(),
+        tags: z.array(z.string().trim().min(1).max(24)).max(12).optional(),
+        descriptionMd: z.string().max(200_000).optional(),
+      })
+      .strict();
+    const fields = parseBody(schema, req.body);
+    const sets: string[] = [];
+    const args: Array<string | number> = [];
+
+    if (fields.newName !== undefined && fields.newName !== fields.name) {
+      sets.push('name = ?');
+      args.push(fields.newName);
+    }
+    if (fields.categories !== undefined) {
+      const list = normalizeCategoryList(fields.categories);
+      if (list.length === 0) throw badRequest('请至少选择一个分类');
+      for (const category of list) {
+        if (!isValidCategoryPath(category)) throw badRequest(`分类路径不合法：${category}`);
+      }
+      sets.push('category = ?', 'categories = ?');
+      args.push(list[0], serializeCategories(list));
+    }
+    if (fields.tags !== undefined) {
+      sets.push('tags = ?');
+      args.push(serializeTags(normalizeTagList(fields.tags)));
+    }
+    if (fields.descriptionMd !== undefined) {
+      sets.push('description_md = ?');
+      args.push(fields.descriptionMd);
+    }
+    if (sets.length === 0) throw badRequest('没有需要更新的字段');
+
+    sets.push('updated_at = ?');
+    args.push(nowIso());
+    // 始终用「原名称」定位整组，改名时也把原名下的全部包一起迁移。
+    const info = getDb()
+      .prepare(
+        `UPDATE software_packages SET ${sets.join(', ')} WHERE name = ? COLLATE NOCASE`,
+      )
+      .run(...args, fields.name);
+    if (info.changes === 0) throw notFound('未找到该软件的安装包');
+
+    audit(req, {
+      action: 'software.set_meta_group',
+      targetType: 'software',
+      targetId: fields.newName ?? fields.name,
+      detail: {
+        name: fields.name,
+        newName: fields.newName,
+        categories: fields.categories,
+        tags: fields.tags,
+        hasDescription: fields.descriptionMd !== undefined,
+        changed: info.changes,
+      },
+    });
+    res.json({
+      changed: info.changes,
+      name: fields.newName ?? fields.name,
+      categories: fields.categories ? normalizeCategoryList(fields.categories) : undefined,
+      tags: fields.tags ? normalizeTagList(fields.tags) : undefined,
+    });
+  }),
+);
+
 adminSoftwareRouter.post(
   '/category-rename',
   asyncHandler(async (req, res) => {
@@ -267,13 +448,32 @@ adminSoftwareRouter.post(
     const info = db
       .prepare(
         `UPDATE software_packages
-         SET category = ? || substr(category, ?), updated_at = ?
-         WHERE category = ? OR category LIKE ? ESCAPE '\\'`,
+         SET category = CASE WHEN category = ? OR category LIKE ? ESCAPE '\\'
+                             THEN ? || substr(category, ?) ELSE category END,
+             categories = (
+               SELECT json_group_array(
+                 CASE WHEN ct.value = ? OR ct.value LIKE ? ESCAPE '\\'
+                      THEN ? || substr(ct.value, ?) ELSE ct.value END
+               )
+               FROM json_each(software_packages.categories) AS ct
+             ),
+             updated_at = ?
+         WHERE category = ? OR category LIKE ? ESCAPE '\\'
+            OR EXISTS (SELECT 1 FROM json_each(software_packages.categories) AS ct
+                       WHERE ct.value = ? OR ct.value LIKE ? ESCAPE '\\')`,
       )
       .run(
+        source,
+        `${escapeLike(source)}/%`,
+        target,
+        source.length + 1,
+        source,
+        `${escapeLike(source)}/%`,
         target,
         source.length + 1,
         nowIso(),
+        source,
+        `${escapeLike(source)}/%`,
         source,
         `${escapeLike(source)}/%`,
       );
@@ -289,10 +489,21 @@ adminSoftwareRouter.post(
 
 const batchSchema = z
   .object({
-    action: z.enum(['delete', 'set_category', 'add_tags', 'remove_tags']),
+    action: z.enum([
+      'delete',
+      'set_category',
+      'add_tags',
+      'remove_tags',
+      'normalize_from_filename',
+      'set_meta',
+    ]),
     ids: z.array(z.number().int().min(1)).min(1).max(100),
     category: z.string().trim().max(80).optional(),
     tags: z.array(z.string().trim().min(1).max(24)).max(12).optional(),
+    name: z.string().trim().min(1).max(120).optional(),
+    version: z.string().trim().max(80).optional(),
+    platform: z.string().trim().max(80).optional(),
+    categories: z.union([z.string(), z.array(z.string())]).optional(),
   })
   .strict();
 
@@ -321,6 +532,66 @@ adminSoftwareRouter.post(
         )
         .run(category, nowIso(), ...fields.ids);
       changed = info.changes;
+    } else if (fields.action === 'normalize_from_filename') {
+      // 存量记录一键归一化：从文件名还原软件名、版本与平台，
+      // 让 ZCode-4.2.0-linux-x64.deb 这类多平台包归到同一个 name/version 下。
+      const update = db.prepare(
+        `UPDATE software_packages SET name = ?, version = ?, platform = ?, updated_at = ? WHERE id = ?`,
+      );
+      for (const id of fields.ids) {
+        const row = getSoftwareById(id);
+        if (!row) continue;
+        const detected = detectSoftwareMeta(row.filename);
+        if (!detected.version || !detected.platform) continue;
+        const nextName = detected.name || row.name;
+        if (
+          nextName === row.name &&
+          detected.version === row.version &&
+          detected.platform === row.platform
+        ) {
+          continue;
+        }
+        update.run(nextName, detected.version, detected.platform, nowIso(), id);
+        changed += 1;
+      }
+    } else if (fields.action === 'set_meta') {
+      // 解析错误时手动纠正：只更新用户显式提供的字段，留空字段保持不变。
+      // name/version/platform 三者可任意组合，用它把错分的包归到正确的软件版本下。
+      const categoryList = coerceCategoryInput(fields.categories);
+      const hasCategories = fields.categories !== undefined && categoryList.length > 0;
+      if (
+        fields.name === undefined &&
+        fields.version === undefined &&
+        fields.platform === undefined &&
+        !hasCategories
+      ) {
+        throw badRequest('请至少填写软件名、版本、平台或类别中的一项');
+      }
+      const sets: string[] = [];
+      const args: Array<string> = [];
+      if (fields.name !== undefined) {
+        sets.push('name = ?');
+        args.push(fields.name);
+      }
+      if (fields.version !== undefined) {
+        // 空版本归一为「未知版本」，与写入口保持一致。
+        sets.push('version = ?');
+        args.push(normalizeVersion(fields.version));
+      }
+      if (fields.platform !== undefined) {
+        sets.push('platform = ?');
+        args.push(fields.platform);
+      }
+      if (hasCategories) {
+        sets.push('category = ?', 'categories = ?');
+        args.push(categoryList[0], serializeCategories(categoryList));
+      }
+      sets.push('updated_at = ?');
+      const placeholders = fields.ids.map(() => '?').join(',');
+      const info = db
+        .prepare(`UPDATE software_packages SET ${sets.join(', ')} WHERE id IN (${placeholders})`)
+        .run(...args, nowIso(), ...fields.ids);
+      changed = info.changes;
     } else {
       const patchTags = fields.tags ?? [];
       if (patchTags.length === 0) throw badRequest('请提供标签');
@@ -344,7 +615,16 @@ adminSoftwareRouter.post(
     audit(req, {
       action: `software.batch_${fields.action}`,
       targetType: 'software',
-      detail: { ids: fields.ids, changed, category: fields.category, tags: fields.tags },
+      detail: {
+        ids: fields.ids,
+        changed,
+        category: fields.category,
+        tags: fields.tags,
+        name: fields.name,
+        version: fields.version,
+        platform: fields.platform,
+        categories: fields.categories,
+      },
     });
     res.json({ changed });
   }),
@@ -483,7 +763,12 @@ adminSoftwareRouter.get(
       name: 'id',
     });
     const row = requireSoftware(id);
-    res.json({ ...row, tags: parseTagsColumn(row.tags), iconUrl: iconPublicUrl(row.icon_path) });
+    res.json({
+      ...row,
+      tags: parseTagsColumn(row.tags),
+      categories: parseCategoriesColumn(row.categories, row.category),
+      iconUrl: iconPublicUrl(row.icon_path),
+    });
   }),
 );
 
@@ -503,6 +788,7 @@ adminSoftwareRouter.post(
           version: z.string().trim().max(80).optional(),
           platform: z.string().trim().max(80).optional(),
           category: z.string().trim().max(80).optional(),
+          categories: z.union([z.string(), z.array(z.string())]).optional(),
           tags: z.union([z.string(), z.array(z.string())]).optional(),
           description_md: z.string().max(200_000).optional(),
         }),
@@ -525,6 +811,7 @@ adminSoftwareRouter.post(
         version: fields.version,
         platform: fields.platform,
         category: fields.category,
+        categories: coerceCategoryInput(fields.categories),
         tags: coerceTagInput(fields.tags),
         descriptionMd: fields.description_md,
         iconData,
@@ -635,6 +922,7 @@ const updateSchema = z
     version: z.string().trim().max(80).optional(),
     platform: z.string().trim().max(80).optional(),
     category: z.string().trim().min(1).max(80).optional(),
+    categories: z.array(z.string().trim().min(1).max(80)).max(12).optional(),
     tags: z.union([z.string(), z.array(z.string())]).optional(),
     description_md: z.string().max(200_000).optional(),
   })
@@ -651,25 +939,31 @@ adminSoftwareRouter.put(
     });
     const row = requireSoftware(id);
     const fields = parseBody(updateSchema, req.body);
-    const category =
-      fields.category !== undefined ? normalizeCategoryPath(fields.category, '') : row.category;
-    if (!category) throw badRequest('分类名不能为空');
+    const categories =
+      fields.categories !== undefined
+        ? coerceCategoryInput(fields.categories)
+        : fields.category !== undefined
+          ? coerceCategoryInput([fields.category])
+          : parseCategoriesColumn(row.categories, row.category);
+    if (categories.length === 0) throw badRequest('分类名不能为空');
+    const category = categories[0]; // 主类别取第一个，兼容存储目录约定
     const tags =
       fields.tags !== undefined
         ? serializeTags(coerceTagInput(fields.tags))
         : row.tags;
     const next = {
       name: fields.name ?? row.name,
-      version: fields.version ?? row.version,
+      version: fields.version === undefined ? row.version : normalizeVersion(fields.version),
       platform: fields.platform ?? row.platform,
       category,
+      categories: serializeCategories(categories),
       tags,
       description_md: fields.description_md ?? row.description_md,
     };
     getDb()
       .prepare(
         `UPDATE software_packages
-         SET name = ?, version = ?, platform = ?, category = ?, tags = ?, description_md = ?, updated_at = ?
+         SET name = ?, version = ?, platform = ?, category = ?, categories = ?, tags = ?, description_md = ?, updated_at = ?
          WHERE id = ?`,
       )
       .run(
@@ -677,6 +971,7 @@ adminSoftwareRouter.put(
         next.version,
         next.platform,
         next.category,
+        next.categories,
         next.tags,
         next.description_md,
         nowIso(),
@@ -689,7 +984,15 @@ adminSoftwareRouter.put(
       detail: { fields: Object.keys(fields) },
     });
     const updated = getSoftwareById(id);
-    res.json(updated ? { ...updated, tags: parseTagsColumn(updated.tags) } : updated);
+    res.json(
+      updated
+        ? {
+            ...updated,
+            tags: parseTagsColumn(updated.tags),
+            categories: parseCategoriesColumn(updated.categories, updated.category),
+          }
+        : updated,
+    );
   }),
 );
 

@@ -130,7 +130,7 @@ export function nameInitial(name: string): string {
 
 /** 平台词剥离清单：用于从文件名中清除系统/架构/安装器噪声。 */
 const PLATFORM_TOKEN_PATTERN =
-  /(win32-x64|windows-x64|win-x64|win32|windows|win|macos|osx|darwin|mac|linux|ubuntu|debian|centos|x86_64|amd64|x64|x86|ia32|arm64|aarch64|universal|setup|installer|install|offline|stable|release|bin|full)/gi;
+  /(win32-x64|windows-x64|win-x64|linux-arm64|linux-x64|win32|windows|win|macos|osx|darwin|mac|linux|ubuntu|debian|centos|x86_64|amd64|x64|x86|ia32|arm64|aarch64|universal|setup|installer|install|offline|stable|release|bin|full)/gi;
 
 const ARCH_64 = /x64|x86_64|amd64/i;
 const ARCH_ARM64 = /arm64|aarch64/i;

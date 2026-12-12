@@ -28,3 +28,12 @@ Thumbs.db
 # 本地临时文件
 *.part
 tmp/
+*.tmp
+
+# 内部调研产物（不公开，仅本地参考）
+docs/VSCODE_EXTENSIONS_RESEARCH.md
+docs/vscode-extensions-manifest.json
+
+# 一次性脚本与调研工作区
+.research-tmp/
+.*.mjs

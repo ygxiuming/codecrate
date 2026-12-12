@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Avatar, Badge, Button, Layout, Menu, Spin, Tooltip } from 'antd';import {
+import { Avatar, Badge, Button, Layout, Menu, Spin, Tooltip, message } from 'antd';import {
   AppstoreOutlined,
   CloudServerOutlined,
   CodeOutlined,
@@ -15,6 +15,7 @@ import { Avatar, Badge, Button, Layout, Menu, Spin, Tooltip } from 'antd';import
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   NotificationOutlined,
+  SafetyCertificateOutlined,
   SettingOutlined,
   ShopOutlined,
 } from '@ant-design/icons';
@@ -39,23 +40,28 @@ const MENU = [
   { key: '/admin/analytics', label: '访问分析', icon: <LineChartOutlined /> },
   { key: '/admin/logs', label: '日志审计', icon: <FileSearchOutlined /> },
   { key: '/admin/settings', label: '系统设置', icon: <SettingOutlined /> },
+  { key: '/admin/accounts', label: '管理账户', icon: <SafetyCertificateOutlined />, ownerOnly: true },
 ];
+
+const isOwnerOnly = (item: { ownerOnly?: boolean }): boolean => Boolean(item.ownerOnly);
 
 export function AdminLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [loading, setLoading] = useState(true);
   const [username, setUsername] = useState('');
+  const [role, setRole] = useState<'owner' | 'admin'>('admin');
   const [collapsed, setCollapsed] = useState(false);
   const [taskStats, setTaskStats] = useState<TaskStats | null>(null);
 
   useEffect(() => {
     let active = true;
     api
-      .get<{ admin: { id: number; username: string } }>('/api/auth/me')
+      .get<{ admin: { id: number; username: string; role: 'owner' | 'admin' } }>('/api/auth/me')
       .then((data) => {
         if (!active) return;
         setUsername(data.admin.username);
+        setRole(data.admin.role ?? 'admin');
         setLoading(false);
       })
       .catch(() => {
@@ -88,6 +94,14 @@ export function AdminLayout() {
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [location.pathname]);
+
+  // 普通管理员不能通过直接输入 URL 进入账户管理页（后端接口同样会拒绝）。
+  useEffect(() => {
+    if (!loading && role !== 'owner' && location.pathname.startsWith('/admin/accounts')) {
+      navigate('/admin', { replace: true });
+      message.warning('仅超级管理员可管理账户');
+    }
+  }, [loading, role, location.pathname, navigate]);
 
   const selected = useMemo(() => {
     const matches = MENU.filter(
@@ -140,7 +154,7 @@ export function AdminLayout() {
           className="admin-menu"
           theme="dark"
           mode="inline"
-          items={MENU.map((item) => ({
+          items={MENU.filter((item) => !isOwnerOnly(item) || role === 'owner').map((item) => ({
             key: item.key,
             icon: item.icon,
             label:

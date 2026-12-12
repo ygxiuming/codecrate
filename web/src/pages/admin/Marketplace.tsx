@@ -40,6 +40,7 @@ export function MarketplacePage() {
   const [category, setCategory] = useState<string | undefined>();
   const [sort, setSort] = useState('downloads');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [data, setData] = useState<MarketplaceSearchResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [cacheState, setCacheState] = useState<CacheState | null>(null);
@@ -55,7 +56,7 @@ export function MarketplacePage() {
           category,
           sort,
           page,
-          pageSize: 20,
+          pageSize,
         })}`,
       )
       .then(setData)
@@ -64,7 +65,7 @@ export function MarketplacePage() {
         setData(null);
       })
       .finally(() => setLoading(false));
-  }, [provider, q, category, sort, page]);
+  }, [provider, q, category, sort, page, pageSize]);
 
   useEffect(() => {
     load();
@@ -237,7 +238,7 @@ export function MarketplacePage() {
           loading={loading}
           dataSource={data?.items ?? []}
           pagination={false}
-          scroll={{ x: 980 }}
+          scroll={{ x: 980, y: 520 }}
           columns={[
             {
               title: '插件',
@@ -316,10 +317,12 @@ export function MarketplacePage() {
         <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
           <Pagination
             current={page}
-            pageSize={20}
+            pageSize={pageSize}
             total={data?.total ?? 0}
             showTotal={(total) => `共 ${formatNumber(total)} 个插件`}
-            onChange={(nextPage) => setPage(nextPage)}
+            showSizeChanger
+            pageSizeOptions={[10, 20, 50, 100]}
+            onChange={(nextPage, nextSize) => { setPage(nextPage); setPageSize(nextSize); }}
           />
         </div>
       </div>

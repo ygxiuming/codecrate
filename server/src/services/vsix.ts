@@ -160,6 +160,24 @@ function asArray<T>(value: T | T[] | undefined): T[] {
   return Array.isArray(value) ? value : [value];
 }
 
+/** 解析 VS Code 插件的 i18n 占位符，如 `%displayName%` -> package.nls.json 中的真实文案。 */
+function resolveNls(value: string, nls: Record<string, unknown>): string {
+  const match = value.match(/^%([^%]+)%$/);
+  if (!match) return value;
+  const resolved = nls[match[1]];
+  return typeof resolved === 'string' && resolved.trim() ? resolved.trim() : value;
+}
+
+function parseNls(buffer: Buffer | undefined): Record<string, unknown> {
+  if (!buffer) return {};
+  try {
+    const parsed = JSON.parse(buffer.toString('utf8')) as Record<string, unknown>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 function parseManifest(buffer: Buffer | undefined): RawManifest {
   if (!buffer) return {};
   try {
@@ -246,7 +264,12 @@ export async function parseVsix(filePath: string): Promise<ParsedVsix> {
   }
 
   const zip = await openZip(filePath);
-  const wanted = new Set(['extension.vsixmanifest', 'extension/package.json']);
+  const wanted = new Set([
+    'extension.vsixmanifest',
+    'extension/package.json',
+    'extension/package.nls.json',
+    'extension/package.nls.zh-cn.json',
+  ]);
   const entries = await collectEntries(zip, wanted, new Map());
   const manifestBuffer = entries.get('extension.vsixmanifest');
   const packageBuffer = entries.get('extension/package.json');
@@ -262,6 +285,11 @@ export async function parseVsix(filePath: string): Promise<ParsedVsix> {
       throw new ApiError(400, 'INVALID_VSIX', 'package.json 不是合法 JSON');
     }
   }
+  // 优先中文语言包，回退到默认 nls；两者都没有时保留原占位符
+  const nls = {
+    ...parseNls(entries.get('extension/package.nls.json')),
+    ...parseNls(entries.get('extension/package.nls.zh-cn.json')),
+  };
   const manifest = parseManifest(manifestBuffer);
   const manifestId = manifest.Id ?? '';
   const manifestSplit = manifestId.includes('.')
@@ -302,11 +330,12 @@ export async function parseVsix(filePath: string): Promise<ParsedVsix> {
     name,
     version,
     displayName:
-      sanitizeText(pkg.displayName, 200) ||
+      resolveNls(sanitizeText(pkg.displayName, 200), nls) ||
       sanitizeText(manifest.DisplayName, 200) ||
       name,
     description:
-      sanitizeText(pkg.description, 4000) || sanitizeText(manifest.Description, 4000),
+      resolveNls(sanitizeText(pkg.description, 4000), nls) ||
+      sanitizeText(manifest.Description, 4000),
     engineRange: sanitizeText(engines.vscode, 80) || undefined,
     categories: (() => {
       const categories = normalizeStringList(pkg.categories, 10, 60);

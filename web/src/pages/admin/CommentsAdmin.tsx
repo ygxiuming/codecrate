@@ -271,6 +271,8 @@ export function CommentsAdminPage() {
             pageSize={data?.pageSize ?? 20}
             total={data?.total ?? 0}
             showTotal={(total) => `共 ${total} 条`}
+            showSizeChanger
+            pageSizeOptions={[10, 20, 50, 100]}
             onChange={setPage}
           />
         </div>
