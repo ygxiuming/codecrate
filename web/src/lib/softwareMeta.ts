@@ -206,7 +206,10 @@ export function detectSoftwareMeta(filename: string): DetectedSoftwareMeta {
 
   // 先剥离平台与安装器噪声，避免 x64 等词黏在版本号后影响识别
   const cleaned = blankMatch(stem, PLATFORM_TOKEN_PATTERN)
-    .replace(/^[.\-_ v]+|[.\-_ v]+$/g, '');
+    .replace(/^[.\-_ ]+|[.\-_ ]+$/g, '')
+    // 仅当行首 v 紧跟数字（如 v20.11）时才是版本前缀，需剥离；
+    // 以 v 开头的软件名（viewer、vim、v2ray 等）必须保留，不能被当成噪声删掉。
+    .replace(/^v(?=\d)/i, '');
 
   const versionMatch = cleaned.match(VERSION_LOOKBEHIND);
   const version = versionMatch?.[1] ?? '';

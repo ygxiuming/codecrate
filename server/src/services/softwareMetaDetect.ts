@@ -84,7 +84,11 @@ export function detectSoftwareMeta(filename: string): DetectedSoftwareMeta {
   const stem = fileStem(filename);
   const platform = detectPlatform(stem, filename);
 
-  const cleaned = blankMatch(stem, PLATFORM_TOKEN_PATTERN).replace(/^[.\-_ v]+|[.\-_ v]+$/g, '');
+  const cleaned = blankMatch(stem, PLATFORM_TOKEN_PATTERN)
+    .replace(/^[.\-_ ]+|[.\-_ ]+$/g, '')
+    // 仅当行首 v 紧跟数字（如 v20.11）时才是版本前缀，需剥离；
+    // 以 v 开头的软件名（viewer、vim、v2ray 等）必须保留，不能被当成噪声删掉。
+    .replace(/^v(?=\d)/i, '');
   const versionMatch = cleaned.match(VERSION_LOOKBEHIND);
   const version = versionMatch?.[1] ?? '';
   const nameSource = versionMatch ? blankMatch(cleaned, VERSION_LOOKBEHIND) : cleaned;

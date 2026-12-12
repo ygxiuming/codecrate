@@ -134,53 +134,60 @@ interface ParsedLocation {
   category: string;
   name: string;
   version: string;
+  /** name/version 是否来自明确的目录层级（<类别>/<软件名>/<版本>），应优先于文件名解析。 */
+  fromDir: boolean;
 }
 
 /**
- * 目录约定（四层）：<类别>/<软件名>/<版本>/<安装包>。
- * 关键点：文件名解析出的软件名优先，目录首段只在它确实是"类别目录"时才作为类别；
- * 像 software/zcode/ZCode-4.2.0-linux-x64.deb 这种把软件名当目录名的情况，
- * 不能把 zcode 当作类别，否则就会出现「软件名出现在类别里」。
+ * 目录约定：<类别>/<软件名>/<版本>/<安装包>，兼容浅目录。
+ *
+ * 用文件名解析出的软件名去定位目录里的「软件名目录」：
+ * - 找到时，目录是可信的显式命名：name 用目录名（保留用户大小写/命名），
+ *   其前一层为类别、后一层为版本；这样 writer-2.0-setup.msi 不会被小写名覆盖。
+ * - 找不到时，回退到文件名解析名，并把首段目录作为类别（兼容 <类别>/<文件>）。
+ * 关键：像 software/zcode/ZCode-4.2.0-linux-x64.deb 这种把软件名当目录的情况，
+ * 不能把 zcode 当作类别（softwareDirIndex=0 且无前序目录 → 未分类）。
  */
 function parseLocation(
   file: FileEntry,
   filename: string,
   detectedName: string,
 ): ParsedLocation | null {
-  const parts = file.segments; // 例：['zcode','ZCode-4.2.0-linux-x64.deb']
-  const stem = filename.replace(/\.[^.]+$/, '');
+  const parts = file.segments; // 例：['办公软件','Writer','2.0','writer-2.0-setup.msi']
   const dirs = parts.slice(0, -1); // 去掉文件名，只剩目录段
-  const name = detectedName || stem;
+  if (dirs.length > 3) return null; // 最多 <类别>/<软件名>/<版本> 三层
+  const inferred = detectedName || filename.replace(/\.[^.]+$/, '');
 
-  const sameName = (value: string): boolean =>
-    value.trim().toLowerCase().replace(/[\s_.-]+/g, '') ===
-    name.trim().toLowerCase().replace(/[\s_.-]+/g, '');
+  const normalize = (value: string): string =>
+    value.trim().toLowerCase().replace(/[\s_.-]+/g, '');
 
-  // 末段目录是软件名（与解析出的软件名一致）时，它是软件层而非类别层。
-  const lastDir = dirs[dirs.length - 1];
-  const softwareDirIsLast = lastDir ? sameName(lastDir) : false;
-
-  let category = UNCATEGORIZED;
-  let version = '';
-
-  if (dirs.length >= 1 && softwareDirIsLast) {
-    // <类别>/<软件名>[/<版本>]/<文件>：末段是软件名，倒数第二段才是类别，再往前是版本。
-    if (dirs.length >= 2) category = dirs[dirs.length - 2];
-    if (dirs.length >= 3) {
-      const versionDir = dirs[dirs.length - 3];
-      version = versionDir === GENERIC_VERSION_DIR ? '' : versionDir;
-    }
-  } else if (dirs.length >= 1) {
-    // 没有软件名目录（如 software/zcode/xxx.deb 里 zcode 其实是软件名）：
-    // 若目录名等于软件名则视作软件层，类别留空；否则按旧约定 <类别>/<文件>。
-    if (dirs.length === 1 && sameName(dirs[0])) {
-      category = UNCATEGORIZED;
-    } else {
-      category = dirs[0];
+  // 从后往前找与文件名解析名一致的目录层，作为「软件名目录」。
+  let softwareDirIndex = -1;
+  for (let i = dirs.length - 1; i >= 0; i -= 1) {
+    if (normalize(dirs[i]) === normalize(inferred)) {
+      softwareDirIndex = i;
+      break;
     }
   }
 
-  return { category, name, version };
+  let category = UNCATEGORIZED;
+  let name = inferred;
+  let version = '';
+  let fromDir = false;
+
+  if (softwareDirIndex >= 0) {
+    // 目录里明确有软件名目录：以目录命名为准（保留大小写/命名），文件名仅补版本。
+    name = dirs[softwareDirIndex];
+    fromDir = true;
+    if (softwareDirIndex >= 1) category = dirs[softwareDirIndex - 1];
+    const versionDir = dirs[softwareDirIndex + 1];
+    if (versionDir && versionDir !== GENERIC_VERSION_DIR) version = versionDir;
+  } else if (dirs.length >= 1) {
+    // 没有明确的软件名目录：兼容旧约定 <类别>/<文件>，首段作为类别。
+    category = dirs[0];
+  }
+
+  return { category, name, version, fromDir };
 }
 
 function scanSoftwarePackages(
@@ -310,12 +317,16 @@ function scanSoftwarePackages(
         const iconRelative = iconFor(file);
         const iconPath =
           iconRelative && iconRelative.length <= 1024 ? await importIcon(iconRelative) : null;
-        // 文件名带「版本 + 平台」时以解析结果为准，把同一软件的各平台包归到同一 name/version；
-        // 普通文件名（如 setup.exe）保持目录约定的解析结果，避免误改用户显式命名。
+        // 目录层级已明确给出软件名/版本时（<类别>/<软件名>/<版本>/<文件>），以目录为准，
+        // 保留用户的显式命名与大小写（如 Writer / Viewer）；只有浅目录（无软件名目录、
+        // 文件名带「版本 + 平台」，如 node-v20-linux-x64.tar.gz）才以文件名解析结果为准，
+        // 从而把同一软件的各平台包归到同一 name/version。
         const structured = Boolean(detected.version && detected.platform);
-        const packageName = structured ? detected.name : location.name;
+        const packageName = location.fromDir ? location.name : structured ? detected.name : location.name;
         // 无版本（既无文件名版本也无目录版本）统一归入「未知版本」。
-        const packageVersion = (structured ? detected.version : location.version) || UNKNOWN_VERSION;
+        const packageVersion =
+          (location.fromDir ? location.version : structured ? detected.version : location.version) ||
+          UNKNOWN_VERSION;
         const category = location.category || UNCATEGORIZED;
         const info = insert.run(
           packageName,
